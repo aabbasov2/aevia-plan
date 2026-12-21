@@ -1,10 +1,13 @@
 import { NextResponse } from "next/server";
+import { requireApiUser } from "@/lib/api-guard";
 import { generateGroqContent } from "@/lib/groq";
 
 export const maxDuration = 30;
 
 export async function POST(request: Request) {
-  if (!process.env.GROQ_API_KEY) return NextResponse.json({ error: "Groq is not configured. Add GROQ_API_KEY to .env.local and restart Aevia." }, { status: 503 });
+  const guard = await requireApiUser(request, "ai-focus-step", 30);
+  if (guard.response) return guard.response;
+  if (!process.env.GROQ_API_KEY) return NextResponse.json({ error: "Aevia AI is temporarily unavailable. Please try again later." }, { status: 503 });
 
   let body: { taskTitle?: unknown; taskNotes?: unknown };
   try {
