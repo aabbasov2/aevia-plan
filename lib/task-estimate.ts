@@ -22,7 +22,16 @@ export function sanitizeEstimate(raw: unknown, fallback: TaskEstimate): TaskEsti
     source: "ai",
   };
 }
-export function deterministicEstimate(text: string, now = new Date()): TaskEstimate {
+function zonedToIso(y: number, m: number, d: number, hour: number, minute: number, tz: string): string {
+  const guess = Date.UTC(y, m - 1, d, hour, minute);
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", { timeZone: tz, hour12: false, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(new Date(guess));
+    const get = (t: string) => Number(parts.find((x) => x.type === t)?.value);
+    const wall = Date.UTC(get("year"), get("month") - 1, get("day"), get("hour") % 24, get("minute"));
+    return new Date(guess - (wall - guess)).toISOString();
+  } catch { return new Date(guess).toISOString(); }
+}
+export function deterministicEstimate(text: string, now = new Date(), timeZone = "UTC"): TaskEstimate {
   const clean = text.trim().slice(0, 200) || "My first task";
   const lower = clean.toLowerCase();
   const explicit = lower.match(/(\d+(?:\.\d+)?)\s*(hours?|hrs?|h)\b/) ?? lower.match(/(\d+)\s*(minutes?|mins?)\b/);
@@ -50,12 +59,24 @@ export function deterministicEstimate(text: string, now = new Date()): TaskEstim
   const weekdays = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
   const wd = weekdays.findIndex((d) => new RegExp(`\\b${d}\\b`).test(lower));
   const iso = lower.match(/\b(20\d{2}-\d{2}-\d{2})\b/);
-  if (iso) { const d = new Date(`${iso[1]}T00:00:00`); d.setHours(hour, minute, 0, 0); if (d > now) deadline = d.toISOString(); }
+  // "Today"/weekday are read in the user's timezone, not the server's.
+  let todayParts: number[]; let todayWeekday: number;
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "long", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(now);
+    const get = (t: string) => parts.find((x) => x.type === t)?.value ?? "";
+    todayParts = [Number(get("year")), Number(get("month")), Number(get("day"))];
+    todayWeekday = weekdays.indexOf(get("weekday").toLowerCase());
+  } catch { todayParts = [now.getFullYear(), now.getMonth() + 1, now.getDate()]; todayWeekday = now.getDay(); }
+  if (iso) { const [y, m, d] = iso[1].split("-").map(Number); const isoDeadline = zonedToIso(y, m, d, hour, minute, timeZone); if (Date.parse(isoDeadline) > now.getTime()) deadline = isoDeadline; }
   else if (wd >= 0 || /\btomorrow\b/.test(lower)) {
-    const d = new Date(now); d.setHours(hour, minute, 0, 0);
-    let add = /\btomorrow\b/.test(lower) ? 1 : (wd - now.getDay() + 7) % 7;
-    if (add === 0 && d <= now) add = 7;
-    d.setDate(d.getDate() + add); deadline = d.toISOString();
+    const add = /\btomorrow\b/.test(lower) ? 1 : (wd - todayWeekday + 7) % 7;
+    const target = new Date(Date.UTC(todayParts[0], todayParts[1] - 1, todayParts[2] + add));
+    let isoDeadline = zonedToIso(target.getUTCFullYear(), target.getUTCMonth() + 1, target.getUTCDate(), hour, minute, timeZone);
+    if (add === 0 && Date.parse(isoDeadline) <= now.getTime()) {
+      const next = new Date(target.getTime() + 7 * 86400000);
+      isoDeadline = zonedToIso(next.getUTCFullYear(), next.getUTCMonth() + 1, next.getUTCDate(), hour, minute, timeZone);
+    }
+    deadline = isoDeadline;
   }
   const session = duration <= 50 ? duration : duration <= 180 ? 50 : 60;
   return { title: clean, durationMinutes: duration, sessionMinutes: session,

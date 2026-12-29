@@ -14,3 +14,7 @@ test("explicit duration wins with high confidence; AI output is clamped", () => 
   assert.equal(ai.durationMinutes, 2400); assert.equal(ai.sessionMinutes, 90); assert.equal(ai.confidence, 0.95);
   assert.equal(ai.deadline, e.deadline); assert.equal(ai.source, "ai");
 });
+test("deadline time is read in the user timezone, not server UTC", () => {
+  const e = deterministicEstimate("finish essay by 5pm friday", new Date("2026-12-29T18:00:00Z"), "Europe/Tallinn");
+  assert.equal(e.deadline, "2027-01-01T15:00:00.000Z"); // Fri 17:00 Tallinn
+});

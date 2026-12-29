@@ -30,7 +30,8 @@ export async function POST(request: Request) {
   try { body = await request.json(); } catch { return NextResponse.json({ error: "Send a task description." }, { status: 400 }); }
   const text = typeof body.text === "string" ? body.text.trim().slice(0, 200) : "";
   if (!text) return NextResponse.json({ error: "Describe the task first." }, { status: 400 });
-  const fallback = deterministicEstimate(text);
+  const tz = typeof body.timeZone === "string" && body.timeZone.length <= 80 ? body.timeZone : "UTC";
+  const fallback = deterministicEstimate(text, new Date(), tz);
   if (!process.env.GROQ_API_KEY) return NextResponse.json(fallback);
 
   let userId = "";
@@ -50,7 +51,6 @@ export async function POST(request: Request) {
     refund = async () => { try { await releaseAiSpendReserve(spendReserve); } catch { /* fail-closed */ } };
   }
   try {
-    const tz = typeof body.timeZone === "string" && body.timeZone.length <= 80 ? body.timeZone : "UTC";
     const response = await generateGroqContent({
       systemInstruction: { parts: [{ text: [
         "Estimate how long a working student's task really takes. The user may not give a length — estimating is your job.",
