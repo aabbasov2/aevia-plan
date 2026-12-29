@@ -16,6 +16,7 @@ import {
   CircleDollarSign,
 } from "lucide-react";
 import { SidebarItem } from "./SidebarItem";
+import { RailPill } from "./RailPill";
 import { AeviaWordmark } from "@/components/brand/AeviaWordmark";
 import { AeviaArc } from "@/components/brand/AeviaArc";
 import { ThemeToggle } from "./ThemeToggle";
@@ -54,16 +55,16 @@ export function Sidebar({
 
       {hidden ? (
         <button
-          className="btn fixed left-4 top-4 z-40 hidden h-9 w-9 bg-[var(--surface)] p-0 shadow-elev md:inline-flex"
+          type="button"
+          className="rail-pill fixed left-4 top-4 z-40 hidden text-fg-muted md:block"
           onClick={() => onVisibilityChange(false)}
           aria-label="Show navigation"
-          title="Show navigation"
         >
-          <PanelLeftOpen size={15} />
+          <RailPill label="Show navigation"><PanelLeftOpen size={17} /></RailPill>
         </button>
       ) : (
         <aside aria-label="Primary" className="fixed bottom-0 left-0 top-0 z-30 hidden h-screen w-[76px] flex-col items-center border-r border-[var(--border)] bg-[var(--surface)]/70 py-5 backdrop-blur-sm md:flex">
-          <Link href="/today" aria-label="Aevia home" title="Aevia" className="mb-6 text-[13px] tracking-[0.06em] text-fg">Λ<span className="font-semibold text-gold">E</span>VIΛ</Link>
+          <Link href="/today" aria-label="Aevia home" className="mb-6 text-[13px] tracking-[0.06em] text-fg">Λ<span className="font-semibold text-gold">E</span>VIΛ</Link>
           <SidebarSearch compact />
           <nav className="mt-2 flex flex-1 flex-col items-center gap-1.5">
             <SidebarItem rail href="/today" icon={<LayoutGrid size={19} />} label="Today" />
@@ -78,9 +79,9 @@ export function Sidebar({
           </nav>
           <div className="flex flex-col items-center gap-2">
             <SidebarItem rail href="/membership" icon={<CircleDollarSign size={19} />} label="Membership" />
-            <ThemeToggle compact />
-            <button type="button" className="btn btn-ghost h-9 w-9 p-0 text-fg-muted" onClick={() => onVisibilityChange(true)} aria-label="Hide navigation" title="Hide navigation"><PanelLeftClose size={15} /></button>
-            <AccountMenu compact />
+            <ThemeToggle rail />
+            <button type="button" className="rail-pill text-fg-muted" onClick={() => onVisibilityChange(true)} aria-label="Hide navigation"><RailPill label="Hide navigation"><PanelLeftClose size={17} /></RailPill></button>
+            <AccountMenu compact rail />
           </div>
         </aside>
       )}
@@ -88,7 +89,7 @@ export function Sidebar({
   );
 }
 
-function AccountMenu({ compact = false }: { compact?: boolean }) {
+function AccountMenu({ compact = false, rail = false }: { compact?: boolean; rail?: boolean }) {
   const { displayName } = useProfile();
   const [email, setEmail] = useState("");
 
@@ -108,10 +109,15 @@ function AccountMenu({ compact = false }: { compact?: boolean }) {
   if (!email) return null;
   return <div className="flex items-center justify-between gap-2">
     {!compact && <span className="min-w-0 truncate text-[11px] text-fg-muted" title={email}>{displayName || email}</span>}
-    <div className={`flex shrink-0 items-center gap-1 ${compact ? "flex-col" : ""}`}>
-      <Link href="/membership" className="btn btn-ghost h-8 w-8 p-0" aria-label="Membership" title="Membership"><CircleDollarSign size={14} /></Link>
-      <Link href="/settings/password" className="btn btn-ghost h-8 w-8 p-0" aria-label="Account settings" title="Account settings"><Settings2 size={14} /></Link>
-      <button type="button" className="btn btn-ghost h-8 w-8 p-0" aria-label="Sign out" title="Sign out" onClick={async () => { try { await createClient().auth.signOut(); window.location.assign("/signin"); } catch { window.location.assign("/signin"); } }}><LogOut size={14} /></button>
+    <div className={`flex shrink-0 items-center ${rail ? "flex-col gap-2" : `gap-1 ${compact ? "flex-col" : ""}`}`}>
+      {rail ? <>
+        <Link href="/settings/password" className="rail-pill text-fg-muted" aria-label="Account settings"><RailPill label="Account settings"><Settings2 size={17} /></RailPill></Link>
+        <button type="button" className="rail-pill text-fg-muted" aria-label="Sign out" onClick={async () => { try { await createClient().auth.signOut(); window.location.assign("/signin"); } catch { window.location.assign("/signin"); } }}><RailPill label="Sign out"><LogOut size={17} /></RailPill></button>
+      </> : <>
+        <Link href="/membership" className="btn btn-ghost h-8 w-8 p-0" aria-label="Membership"><CircleDollarSign size={14} /></Link>
+        <Link href="/settings/password" className="btn btn-ghost h-8 w-8 p-0" aria-label="Account settings"><Settings2 size={14} /></Link>
+        <button type="button" className="btn btn-ghost h-8 w-8 p-0" aria-label="Sign out" onClick={async () => { try { await createClient().auth.signOut(); window.location.assign("/signin"); } catch { window.location.assign("/signin"); } }}><LogOut size={14} /></button>
+      </>}
     </div>
   </div>;
 }

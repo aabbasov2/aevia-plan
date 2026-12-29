@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/cn";
 import type { ReactNode } from "react";
+import { RailPill } from "./RailPill";
 
 type Props = {
   href: string;
@@ -20,17 +21,20 @@ export function SidebarItem({ href, icon, label, mobile = false, rail = false }:
     <Link
       href={href}
       aria-label={label}
-      title={label}
       className={cn(
         "group relative flex items-center rounded-md transition-colors",
         mobile
           ? "min-h-[44px] flex-col justify-center gap-1 px-0.5 py-2 text-[10px]"
           : rail
-            ? "h-11 w-11 justify-center rounded-xl"
+            ? "rail-pill"
             : "gap-3 px-3 py-2 text-[13px]",
-        active
-          ? "bg-[var(--gold-soft)] text-fg"
-          : "text-fg-muted hover:text-fg hover:bg-[var(--surface-2)]"
+        rail
+          ? active
+            ? "text-fg"
+            : "text-fg-muted"
+          : active
+            ? "bg-[var(--gold-soft)] text-fg"
+            : "text-fg-muted hover:text-fg hover:bg-[var(--surface-2)]"
       )}
     >
       {active && (
@@ -45,10 +49,16 @@ export function SidebarItem({ href, icon, label, mobile = false, rail = false }:
           )}
         />
       )}
-      <span className={cn("flex items-center justify-center", rail ? "h-5 w-5" : "h-4 w-4", active ? "text-gold" : "")}>
-        {icon}
-      </span>
-      {rail ? <span className="sr-only">{label}</span> : <span className={mobile ? "whitespace-nowrap" : undefined}>{label}</span>}
+      {rail ? (
+        <RailPill label={label} active={active}>
+          <span className={cn("flex h-5 w-5 items-center justify-center", active ? "text-gold" : "")}>{icon}</span>
+        </RailPill>
+      ) : (
+        <>
+          <span className={cn("flex h-4 w-4 items-center justify-center", active ? "text-gold" : "")}>{icon}</span>
+          <span className={mobile ? "whitespace-nowrap" : undefined}>{label}</span>
+        </>
+      )}
     </Link>
   );
 }

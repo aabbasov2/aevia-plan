@@ -5,6 +5,7 @@ import Link from "next/link";
 import { CalendarDays, CheckSquare2, Search } from "lucide-react";
 import { format } from "date-fns";
 import { useStore } from "@/lib/store";
+import { RailPill } from "./RailPill";
 
 export function SidebarSearch({ compact = false }: { compact?: boolean } = {}) {
   const tasks = useStore((state) => state.tasks);
@@ -35,7 +36,7 @@ export function SidebarSearch({ compact = false }: { compact?: boolean } = {}) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  if (compact && !open) return <button type="button" aria-label="Search tasks and calendar" title="Search (Ctrl K)" onClick={() => { setOpen(true); window.setTimeout(() => inputRef.current?.focus(), 0); }} className="flex h-11 w-11 items-center justify-center rounded-xl text-fg-muted transition hover:bg-[var(--surface-2)] hover:text-fg"><Search size={18} /></button>;
+  if (compact && !open) return <button type="button" aria-label="Search tasks and calendar" onClick={() => { setOpen(true); window.setTimeout(() => inputRef.current?.focus(), 0); }} className="rail-pill text-fg-muted"><RailPill label="Search"><Search size={18} /></RailPill></button>;
   return <div className={compact ? "absolute left-[84px] top-[104px] z-50 w-[320px] max-w-[calc(100vw-100px)]" : "relative mx-3 mb-4"}>
     <div className="flex h-10 items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] px-3 shadow-xl focus-within:border-[var(--ring)]">
       <Search size={14} className="shrink-0 text-fg-muted" />

@@ -707,3 +707,30 @@
  .ob-float,.ob-float2{animation:none!important}
  .fw-pick:hover,.fw-pick[data-selected="true"],.ob-card[data-pos]{transform:none}
 }
+
+/* Rail hover pill (approved mockup 2026-12-29): 44px rail icon stretches
+   right into a labelled pill on hover/focus, shrinks back on leave.
+   Overlay only — layout never shifts. Native title tooltips are removed
+   from rail controls so labels never double. */
+:root{--surface-3:#262228;--rail-pill-border:#3a343c}
+.light{--surface-3:#e7dcc6;--rail-pill-border:rgba(11,11,13,.16)}
+.rail-pill{position:relative;width:44px;height:44px;flex:none;border-radius:22px;background:transparent;border:0;padding:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.rail-pill-bg{position:absolute;left:0;top:0;height:44px;width:44px;border-radius:22px;background:transparent;border:1px solid transparent;box-shadow:0 0 0 rgba(0,0,0,0);overflow:hidden;will-change:width;transition:width .34s cubic-bezier(.34,1.45,.36,1),background-color .18s ease,border-color .18s ease,box-shadow .25s ease}
+.rail-pill-bg[data-active="true"]{background:var(--gold-soft)}
+.rail-pill-icon{position:absolute;left:0;top:0;width:44px;height:44px;display:grid;place-items:center;z-index:2;transition:color .16s ease,transform .34s cubic-bezier(.34,1.45,.36,1)}
+.rail-pill-label{position:absolute;left:42px;width:max-content;top:0;height:44px;display:flex;align-items:center;white-space:nowrap;font-size:13.5px;font-weight:550;letter-spacing:.01em;color:var(--fg);z-index:2;pointer-events:none}
+.rail-pill-label>span{display:inline-block;opacity:0;transform:translateX(-7px) scale(.92);filter:blur(2px);transition:opacity .16s ease,transform .3s cubic-bezier(.34,1.45,.36,1),filter .18s ease}
+.rail-pill:hover,.rail-pill:focus-visible{z-index:50;outline:none}
+.rail-pill:hover .rail-pill-bg,.rail-pill:focus-visible .rail-pill-bg{width:var(--rail-pill-w,150px);background:var(--surface-3);border-color:var(--rail-pill-border);box-shadow:0 14px 34px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.06);backdrop-filter:blur(8px);transition-delay:.05s;animation:rail-pill-squash .38s cubic-bezier(.34,1.45,.36,1) .05s}
+.rail-pill:hover .rail-pill-bg[data-active="true"],.rail-pill:focus-visible .rail-pill-bg[data-active="true"]{background:linear-gradient(90deg,rgba(216,178,106,.22),var(--surface-3) 70%);border-color:rgba(216,178,106,.38)}
+.rail-pill:focus-visible .rail-pill-bg{box-shadow:0 14px 34px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.06),0 0 0 2px var(--ring)}
+.rail-pill:hover .rail-pill-icon,.rail-pill:focus-visible .rail-pill-icon{color:var(--fg);transform:scale(1.06)}
+.rail-pill:hover .rail-pill-label>span,.rail-pill:focus-visible .rail-pill-label>span{opacity:1;transform:none;filter:none;transition-delay:calc(.07s + var(--i)*14ms)}
+@keyframes rail-pill-squash{0%{transform:scaleY(.94)}55%{transform:scaleY(1.035)}100%{transform:scaleY(1)}}
+/* shrink back: faster, no overshoot, letters leave first */
+.rail-pill:not(:hover):not(:focus-visible) .rail-pill-bg{transition:width .24s cubic-bezier(.22,1,.36,1),background-color .16s ease,border-color .16s ease,box-shadow .2s ease}
+.rail-pill:not(:hover):not(:focus-visible) .rail-pill-label>span{transition:opacity .1s ease,transform .16s ease,filter .12s ease;transition-delay:0s}
+@media(prefers-reduced-motion:reduce){
+ .rail-pill-bg,.rail-pill-label>span,.rail-pill-icon{transition-duration:.01ms!important;transition-delay:0s!important;animation:none!important}
+ .rail-pill:hover .rail-pill-icon,.rail-pill:focus-visible .rail-pill-icon{transform:none}
+}

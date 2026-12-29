@@ -8,7 +8,7 @@
     "start": "NODE_USE_SYSTEM_CA=1 next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test lib/focus-time.test.mts lib/calendar-conflicts.test.mts lib/rate-limit.test.mts lib/public-routes.test.mts lib/billing.test.mts lib/ai-quota.test.mts lib/ai-spend.test.mts lib/shared-rate-limit.test.mts lib/groq.test.mts lib/ai-busy.test.mts lib/intent.test.mts lib/analytics.test.mts lib/first-plan.test.mts lib/account-delete.test.mts lib/account-delete-client.test.mts lib/account-export.test.mts lib/auth-link.test.mts lib/auth-error.test.mts lib/otp-code.test.mts lib/welcome-email.test.mts lib/capacity-checker.test.mts lib/task-estimate.test.mts lib/brand-structured-data.test.mts lib/canonical-host.test.mts lib/membership.test.mts",
+    "test": "node --experimental-strip-types --test lib/focus-time.test.mts lib/calendar-conflicts.test.mts lib/rate-limit.test.mts lib/public-routes.test.mts lib/billing.test.mts lib/ai-quota.test.mts lib/ai-spend.test.mts lib/shared-rate-limit.test.mts lib/groq.test.mts lib/ai-busy.test.mts lib/intent.test.mts lib/analytics.test.mts lib/first-plan.test.mts lib/account-delete.test.mts lib/account-delete-client.test.mts lib/account-export.test.mts lib/auth-link.test.mts lib/auth-error.test.mts lib/otp-code.test.mts lib/welcome-email.test.mts lib/capacity-checker.test.mts lib/task-estimate.test.mts lib/brand-structured-data.test.mts lib/canonical-host.test.mts lib/membership.test.mts lib/rail-pill.test.mts",
     "test:focus": "node --experimental-strip-types --test lib/focus-time.test.mts",
     "test:alpha-security": "node scripts/verify-alpha-security.mjs",
     "check": "npm run lint && npm run typecheck && npm test && npm run build",
