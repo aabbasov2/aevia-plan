@@ -1,6 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
-import { isPublicRoute, safeNextPath } from "@/lib/public-routes";
+import { isAppRoute, isPublicRoute, safeNextPath } from "@/lib/public-routes";
 
 export async function updateSession(request: NextRequest) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -42,7 +42,7 @@ export async function updateSession(request: NextRequest) {
     return copyCookies(response, NextResponse.redirect(home));
   }
 
-  if (!claims && !isPublic) {
+  if (!claims && !isPublic && (isApiRoute || isAppRoute(pathname))) {
     if (isApiRoute) return copyCookies(response, NextResponse.json({ error: "Sign in to use Aevia." }, { status: 401 }));
     const loginUrl = request.nextUrl.clone();
     loginUrl.pathname = "/signin";
