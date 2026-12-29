@@ -203,6 +203,20 @@ export default function SignInPage() {
                 autoComplete="current-password"
               />
               <FormError message={formError} />
+              {params.error === "confirmation" && (
+                <button
+                  type="button"
+                  disabled={busy || cooldown.remaining > 0}
+                  onClick={async () => {
+                    if (!isValidEmail(email.trim())) return setEmailError("Enter your email first, then resend.");
+                    setStep("code");
+                    await resend();
+                  }}
+                  className={`${linkClass} text-left text-[14px] disabled:cursor-not-allowed disabled:text-fg-muted disabled:no-underline`}
+                >
+                  Email me a new confirmation code
+                </button>
+              )}
               <PrimaryButton busy={busy} busyLabel={signedIn ? "Signed in" : "Signing in…"} className="mt-2">Sign in</PrimaryButton>
             </form>
             <p className="mt-5 text-[14px]">

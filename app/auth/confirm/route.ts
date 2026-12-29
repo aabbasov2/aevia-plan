@@ -14,8 +14,24 @@ function success(request: NextRequest, next: string) {
 }
 const esc = (v: string) => v.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
+async function alreadySignedIn() {
+  try {
+    const supabase = await createClient();
+    const { data } = await supabase.auth.getUser();
+    return Boolean(data.user);
+  } catch {
+    return false;
+  }
+}
+
 export async function GET(request: NextRequest) {
   const link = parseAuthLink(request.nextUrl.searchParams);
+  // A confirmation link is one-time. If the account is already confirmed and
+  // signed in (e.g. via Google or the 6-digit code), the token will read as
+  // invalid/expired — that is success, not an error. Send them onward.
+  if (link.kind !== "invalid" && (await alreadySignedIn())) {
+    return success(request, link.next);
+  }
   if (link.kind === "code") {
     try {
       const supabase = await createClient();
@@ -42,10 +58,17 @@ export async function POST(request: NextRequest) {
   }
   const link = parseAuthLink(params);
   if (link.kind !== "token_hash") return fail(request);
+  if (await alreadySignedIn()) return success(request, link.next);
   try {
     const supabase = await createClient();
     const { error } = await supabase.auth.verifyOtp({ type: link.type, token_hash: link.tokenHash });
     if (!error) return success(request, link.next);
-  } catch {}
+    // Log the failure class only — never the token — so auth logs can be
+    // correlated with Supabase's own logs when a link is reported broken.
+    console.error("auth confirm verify failed", { type: link.type, code: error.code, status: error.status });
+    if (await alreadySignedIn()) return success(request, link.next);
+  } catch (error) {
+    console.error("auth confirm verify threw", { type: link.type, name: error instanceof Error ? error.name : "unknown" });
+  }
   return fail(request);
 }

@@ -48,19 +48,8 @@ export function isValidEmail(email: string) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim());
 }
 
-export function mapAuthError(error: { message?: string; status?: number } | null, fallback: string) {
-  const message = (error?.message ?? "").toLowerCase();
-  if (error?.status === 429 || message.includes("rate limit") || message.includes("too many")) {
-    return "Too many attempts. Wait a minute, then try again.";
-  }
-  if (message.includes("fetch") || message.includes("network")) {
-    return "You appear to be offline. Check your connection and try again.";
-  }
-  if (message.includes("expired") || message.includes("invalid") && message.includes("token")) {
-    return "That code is wrong or has expired. Check it, or request a new one.";
-  }
-  return fallback;
-}
+import { mapAuthError } from "@/lib/auth-error";
+export { mapAuthError };
 
 export function useCooldown(seconds = 45) {
   const [remaining, setRemaining] = useState(0);
