@@ -3,6 +3,7 @@ import { createClient as createAdminClient } from "@supabase/supabase-js";
 import { requireApiUser } from "@/lib/api-guard";
 import { createClient } from "@/lib/supabase/server";
 import {
+  billingPeriodDays,
   cancelStripeSubscription,
   proportionateRefundCents,
   stripeApi,
@@ -22,7 +23,7 @@ export async function POST(request: Request) {
   const supabase = await createClient();
   const { data: billing } = await supabase
     .from("billing_customers")
-    .select("plan,status,stripe_subscription_id,stripe_payment_intent_id,last_paid_at")
+    .select("plan,status,stripe_subscription_id,stripe_payment_intent_id,last_paid_at,current_period_start,current_period_end")
     .eq("user_id", guard.userId!)
     .maybeSingle();
   if (!billing || billing.status !== "active" || billing.plan === "free") {
@@ -49,7 +50,7 @@ export async function POST(request: Request) {
       refundCents = proportionateRefundCents(
         total,
         billing.last_paid_at,
-        billing.plan === "plus" ? 365 : 182,
+        billingPeriodDays(billing.plan, billing.current_period_start, billing.current_period_end),
       );
       if (refundCents > 0) {
         await stripeApi(

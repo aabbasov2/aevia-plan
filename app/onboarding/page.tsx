@@ -16,7 +16,7 @@ type Plan = "free" | "student" | "plus";
 const plans: { id: Plan; name: string; price: string; note: string }[] = [
   { id: "free", name: "Free", price: "€0", note: "Core planning, 15 AI actions/month." },
   { id: "student", name: "Student", price: "First semester free", note: "Then €24/semester, never auto-charged. 150 AI actions/month. University email yearly." },
-  { id: "plus", name: "Plus", price: "€84/year", note: "€7/month billed yearly. 300 fair-use AI actions/month." },
+  { id: "plus", name: "Plus", price: "€9/month or €84/year", note: "Yearly is €7/month billed yearly (save €24). 300 fair-use AI actions/month." },
 ];
 const DRAFT_KEY = "aevia-onboarding-draft";
 const DRAFT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -252,7 +252,7 @@ export default function OnboardingPage() {
       {preview && preview.unscheduledMinutes > 0 && preview.blocks.length > 0 && <p className="mt-3 text-sm text-gold">{preview.unscheduledMinutes} minutes still needs time — it stays on the task, visible in Calendar, not hidden.</p>}
       <button className="btn btn-gold mt-8" onClick={() => applyPlan(false)}>Apply {preview?.label.toLowerCase()} plan</button>{" "}
       <button className="btn mt-8" onClick={() => setStep(0)}>Adjust</button></section>}
-    {step === 2 && <section className="mx-auto mt-8 max-w-3xl"><h1 className="text-[32px] font-light">Start your trial</h1><p className="mt-3 text-fg-muted">Students: first semester free, then €24/semester, never auto-charged. Plus: €84/year. Free stays free. No card now.</p><p role="status" className="mt-3 rounded-xl bg-[var(--surface)] p-4 text-sm">{placed}</p>
+    {step === 2 && <section className="mx-auto mt-8 max-w-3xl"><h1 className="text-[32px] font-light">Start your trial</h1><p className="mt-3 text-fg-muted">Students: first semester free, then €24/semester, never auto-charged. Plus: €9/month or €84/year. Free stays free. No card now.</p><p role="status" className="mt-3 rounded-xl bg-[var(--surface)] p-4 text-sm">{placed}</p>
       <div className="mt-6 grid gap-3 sm:grid-cols-3">{plans.map((p) => <button key={p.id} aria-pressed={plan === p.id} onClick={() => setPlan(p.id)} className={`rounded-2xl border p-5 text-left ${plan === p.id ? "border-[var(--gold)]" : "border-[var(--border)]"}`}><b>{p.name}</b><p className="mt-2 text-gold">{p.price}</p><p className="mt-2 text-sm text-fg-muted">{p.note}</p></button>)}</div>
       <p className="mt-4 text-sm text-fg-muted">No card now. Student verification happens after signup; if it fails you stay Free.</p>
       <button className="btn btn-gold mt-8" onClick={() => { complete(plan); void fetch("/api/welcome",{method:"POST",keepalive:true}).catch(()=>{}); try { localStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ } router.replace("/today"); }}>{plan === "free" ? "Continue free" : `Start ${plans.find((p) => p.id === plan)?.name} trial`}</button></section>}

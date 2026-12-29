@@ -5,6 +5,7 @@ import { CreditCard } from "lucide-react";
 
 type BillingStatus = {
   testModeEnabled: boolean;
+  plusMonthlyEnabled?: boolean;
   plan: string;
   status: string;
   currentPeriodEnd: string | null;
@@ -68,8 +69,8 @@ export function BillingCard() {
       </div>
       {!enabled && (
         <p className="mt-3 text-[12px] text-fg-muted">
-          Paid plans are not enabled yet. Nothing can be charged. Plus will be €84/year;
-          Student €24/semester after the free first semester, never auto-charged.
+          Paid plans are not enabled yet. Nothing can be charged. Plus will be €9/month
+          or €84/year; Student €24/semester after the free first semester, never auto-charged.
         </p>
       )}
       {enabled && (
@@ -82,9 +83,13 @@ export function BillingCard() {
         </label>
       )}
       <div className="mt-4 flex flex-wrap gap-2">
+        <button type="button" className="btn h-9 px-3" disabled={!enabled || !status?.plusMonthlyEnabled || !ack || busy !== null}
+          onClick={() => go("/api/billing/checkout", { plan: "plus_monthly", withdrawalAcknowledged: true })}>
+          {busy?.endsWith("plus_monthly") ? "Opening…" : "Plus — €9/month"}
+        </button>
         <button type="button" className="btn h-9 px-3" disabled={!enabled || !ack || busy !== null}
-          onClick={() => go("/api/billing/checkout", { plan: "plus", withdrawalAcknowledged: true })}>
-          {busy?.endsWith("plus") ? "Opening…" : "Plus — €84/year"}
+          onClick={() => go("/api/billing/checkout", { plan: "plus_yearly", withdrawalAcknowledged: true })}>
+          {busy?.endsWith("plus_yearly") ? "Opening…" : "Plus — €84/year (save €24)"}
         </button>
         <button type="button" className="btn h-9 px-3" disabled={!enabled || !ack || busy !== null || !status?.studentVerified}
           onClick={() => go("/api/billing/checkout", { plan: "student", withdrawalAcknowledged: true })}>

@@ -55,13 +55,21 @@ export async function POST(request: Request) {
           current_period_end: studentPeriodEnd().toISOString(),
         });
       } else {
+        // Stamp an approximate period now (monthly vs yearly) so withdrawal
+        // refund maths is right even before subscription.updated fills the
+        // real period end.
+        const start = new Date();
+        const end = new Date(start);
+        if (object.metadata?.billing_interval === "month") end.setUTCMonth(end.getUTCMonth() + 1);
+        else end.setUTCFullYear(end.getUTCFullYear() + 1);
         await upsertBilling(admin, userId, {
           plan: "plus", status: "active",
           stripe_customer_id: object.customer ?? null,
           stripe_subscription_id: object.subscription ?? null,
           stripe_payment_intent_id: object.payment_intent ?? null,
-          last_paid_at: new Date().toISOString(),
-          current_period_end: null, // subscription.updated fills the real end
+          last_paid_at: start.toISOString(),
+          current_period_start: start.toISOString(),
+          current_period_end: end.toISOString(),
         });
       }
     } else if (

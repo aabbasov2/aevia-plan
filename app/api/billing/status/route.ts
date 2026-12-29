@@ -13,8 +13,10 @@ export async function GET(request: Request) {
     supabase.from("student_verifications").select("status,expires_at")
       .eq("user_id", guard.userId!).maybeSingle(),
   ]);
+  const config = stripeTestConfig();
   return NextResponse.json({
-    testModeEnabled: Boolean(stripeTestConfig()),
+    testModeEnabled: Boolean(config),
+    plusMonthlyEnabled: Boolean(config?.pricePlusMonthly),
     plan: billing?.plan ?? "free",
     status: billing?.status ?? "none",
     currentPeriodEnd: billing?.current_period_end ?? null,

@@ -66,7 +66,8 @@ export function brandJsonLd() {
         publisher: { "@id": "https://aeviaplan.com/#organization" },
         offers: [
           { "@type": "Offer", name: "Free", price: "0", priceCurrency: "EUR" },
-          { "@type": "Offer", name: "Plus", price: "84", priceCurrency: "EUR", description: "Per year" },
+          { "@type": "Offer", name: "Plus Monthly", price: "9", priceCurrency: "EUR", description: "Per month" },
+          { "@type": "Offer", name: "Plus Yearly", price: "84", priceCurrency: "EUR", description: "Per year" },
           { "@type": "Offer", name: "Student", price: "24", priceCurrency: "EUR", description: "Per semester after first semester free" },
         ],
       },

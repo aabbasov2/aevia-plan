@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createHmac } from "node:crypto";
 import { PLANS, resolvePlanId } from "./billing.ts";
-import { checkoutParams, proportionateRefundCents, stripeTestConfig, studentPeriodEnd, verifyStripeSignature, withdrawalEligible } from "./stripe-billing.ts";
+import { billingPeriodDays, checkoutParams, parseBillingPlanChoice, proportionateRefundCents, stripeTestConfig, studentPeriodEnd, verifyStripeSignature, withdrawalEligible } from "./stripe-billing.ts";
 
 test("AI caps are monthly allowances with daily fair-use sub-caps", () => {
   assert.deepEqual(
@@ -67,12 +67,22 @@ const testEnv = {
   BILLING_TEST_MODE: "true",
   STRIPE_SECRET_KEY: "sk_test_dummy",
   STRIPE_WEBHOOK_SECRET: "whsec_dummy",
-  STRIPE_PRICE_PLUS_YEARLY: "price_plus",
+  STRIPE_PRICE_PLUS_YEARLY: "price_plus_yearly",
+  STRIPE_PRICE_PLUS_MONTHLY: "price_plus_monthly",
   STRIPE_PRICE_STUDENT_SEMESTER: "price_student",
 };
 
 test("stripe config is test-key-only and explicitly gated", () => {
   assert.ok(stripeTestConfig(testEnv));
+  assert.equal(stripeTestConfig(testEnv)?.pricePlusMonthly, "price_plus_monthly");
+  // Monthly env is additive: missing/invalid disables only monthly.
+  const withoutMonthly: Record<string, string | undefined> = { ...testEnv };
+  delete withoutMonthly.STRIPE_PRICE_PLUS_MONTHLY;
+  assert.equal(stripeTestConfig(withoutMonthly)?.pricePlusMonthly, null);
+  assert.equal(
+    stripeTestConfig({ ...testEnv, STRIPE_PRICE_PLUS_MONTHLY: "not-a-price" })?.pricePlusMonthly,
+    null,
+  );
   assert.equal(stripeTestConfig({ ...testEnv, STRIPE_SECRET_KEY: "sk_live_dummy" }), null);
   assert.equal(stripeTestConfig({ ...testEnv, BILLING_TEST_MODE: undefined }), null);
   assert.equal(stripeTestConfig({ ...testEnv, STRIPE_WEBHOOK_SECRET: "" }), null);
@@ -83,9 +93,29 @@ test("student checkout is one-time payment, plus is subscription, tax on", () =>
   const student = checkoutParams(config, "student", "u1", null, "a@b.ee");
   assert.equal(student.mode, "payment"); // no subscription => never auto-charges
   assert.equal(student["line_items[0][price]"], "price_student");
-  const plus = checkoutParams(config, "plus", "u1", "cus_1", "a@b.ee");
+  assert.equal(student.allow_promotion_codes, "false"); // no Student stacking
+  const plus = checkoutParams(config, "plus_yearly", "u1", "cus_1", "a@b.ee");
   assert.equal(plus.mode, "subscription");
+  assert.equal(plus["line_items[0][price]"], "price_plus_yearly");
+  assert.equal(plus["metadata[plan]"], "plus");
+  assert.equal(plus["metadata[billing_interval]"], "year");
+  assert.equal(plus.allow_promotion_codes, "true");
   assert.equal(plus["automatic_tax[enabled]"], "true");
+  const monthly = checkoutParams(config, "plus_monthly", "u1", "cus_1", "a@b.ee");
+  assert.equal(monthly.mode, "subscription");
+  assert.equal(monthly["line_items[0][price]"], "price_plus_monthly");
+  assert.equal(monthly["metadata[plan]"], "plus"); // same entitlement
+  assert.equal(monthly["metadata[billing_choice]"], "plus_monthly");
+  assert.equal(monthly["metadata[billing_interval]"], "month");
+  assert.equal(monthly["subscription_data[metadata][billing_interval]"], "month");
+  assert.equal(monthly.allow_promotion_codes, "true");
+  // Legacy checkout choice still maps to yearly; unknown choices rejected.
+  assert.equal(parseBillingPlanChoice("plus"), "plus_yearly");
+  assert.equal(parseBillingPlanChoice("plus_monthly"), "plus_monthly");
+  assert.equal(parseBillingPlanChoice("bogus"), null);
+  // Monthly checkout fails closed when its price env is not wired.
+  const noMonthly = stripeTestConfig({ ...testEnv, STRIPE_PRICE_PLUS_MONTHLY: undefined })!;
+  assert.throws(() => checkoutParams(noMonthly, "plus_monthly", "u1", null, "a@b.ee"), /not configured/);
   assert.equal(studentPeriodEnd(new Date("2026-12-29T00:00:00Z")).toISOString(), "2027-06-29T00:00:00.000Z");
 });
 
@@ -105,7 +135,13 @@ test("withdrawal window is 14 days and refund is proportionate", () => {
   assert.equal(withdrawalEligible(null), false);
   // 7 of 365 days used on €84 => refund ~€82.39
   assert.equal(proportionateRefundCents(8400, paid, 365, new Date("2027-01-05T12:00:00Z")), 8239);
+  // Monthly period drives refund maths: 7 of 30 days used on €9 => €6.90.
+  assert.equal(billingPeriodDays("plus", "2026-12-29T12:00:00Z", "2027-01-28T12:00:00Z"), 30);
+  assert.equal(billingPeriodDays("plus", "2026-12-29T12:00:00Z", "2027-12-29T12:00:00Z"), 365);
+  assert.equal(billingPeriodDays("student", null, null), 182);
+  assert.equal(billingPeriodDays("plus", null, null), 365);
+  assert.equal(proportionateRefundCents(900, paid, 30, new Date("2027-01-05T12:00:00Z")), 690);
   const config = stripeTestConfig(testEnv)!;
-  const plus = checkoutParams(config, "plus", "u1", null, "a@b.ee");
+  const plus = checkoutParams(config, "plus_monthly", "u1", null, "a@b.ee");
   assert.match(plus["custom_text[submit][message]"], /withdraw within 14 days/);
 });

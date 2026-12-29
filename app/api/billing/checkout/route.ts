@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/api-guard";
 import { createClient } from "@/lib/supabase/server";
-import { checkoutParams, stripeApi, stripeTestConfig, type BillingPlanChoice } from "@/lib/stripe-billing";
+import { checkoutParams, parseBillingPlanChoice, stripeApi, stripeTestConfig } from "@/lib/stripe-billing";
 
 // TEST mode only (see lib/stripe-billing.ts). 503 until Aziz wires test keys.
 export async function POST(request: Request) {
@@ -11,9 +11,16 @@ export async function POST(request: Request) {
   if (!config) return NextResponse.json({ error: "Billing is not enabled yet." }, { status: 503 });
 
   const body = (await request.json().catch(() => ({}))) as { plan?: string; withdrawalAcknowledged?: boolean };
-  const choice: BillingPlanChoice | null =
-    body.plan === "plus" ? "plus" : body.plan === "student" ? "student" : null;
-  if (!choice) return NextResponse.json({ error: "Choose Plus or Student." }, { status: 400 });
+  const choice = parseBillingPlanChoice(body.plan);
+  if (!choice) {
+    return NextResponse.json(
+      { error: "Choose Plus yearly, Plus monthly, or Student." },
+      { status: 400 },
+    );
+  }
+  if (choice === "plus_monthly" && !config.pricePlusMonthly) {
+    return NextResponse.json({ error: "Plus monthly is not enabled yet." }, { status: 503 });
+  }
   if (body.withdrawalAcknowledged !== true) {
     return NextResponse.json(
       { error: "Confirm immediate start and the 14-day withdrawal terms first." },
@@ -48,7 +55,7 @@ export async function POST(request: Request) {
     .select("stripe_customer_id,status,plan")
     .eq("user_id", guard.userId!)
     .maybeSingle();
-  if (choice === "plus" && billing?.plan === "plus" && billing.status === "active") {
+  if (choice !== "student" && billing?.plan === "plus" && billing.status === "active") {
     return NextResponse.json({ error: "Plus is already active. Manage it in the billing portal." }, { status: 409 });
   }
 

@@ -32,7 +32,11 @@ export function billingConfigured() {
   return (
     process.env.BILLING_TEST_MODE === "true" &&
     /^(sk|rk)_test_/.test(process.env.STRIPE_SECRET_KEY ?? "") &&
-    Boolean(process.env.STRIPE_PRICE_PLUS_YEARLY && process.env.STRIPE_PRICE_STUDENT_SEMESTER)
+    Boolean(
+      process.env.STRIPE_PRICE_PLUS_YEARLY &&
+        process.env.STRIPE_PRICE_PLUS_MONTHLY &&
+        process.env.STRIPE_PRICE_STUDENT_SEMESTER,
+    )
   );
 }
 

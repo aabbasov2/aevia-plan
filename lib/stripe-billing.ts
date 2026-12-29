@@ -4,12 +4,22 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 // accepted, and BILLING_TEST_MODE must be explicitly "true". A live key can
 // never activate this code path — going live is a deliberate future change
 // gated on OÜ + Wise contract + VAT/OSS (Maya pack 2026-12-29).
-export type BillingPlanChoice = "plus" | "student";
+export type BillingPlanChoice = "plus_yearly" | "plus_monthly" | "student";
+
+/** Parse a checkout choice; legacy "plus" means Plus yearly. */
+export function parseBillingPlanChoice(value: unknown): BillingPlanChoice | null {
+  if (value === "plus" || value === "plus_yearly") return "plus_yearly";
+  if (value === "plus_monthly") return "plus_monthly";
+  if (value === "student") return "student";
+  return null;
+}
 
 export type StripeBillingConfig = {
   secretKey: string;
   webhookSecret: string;
   pricePlusYearly: string;
+  /** Null until STRIPE_PRICE_PLUS_MONTHLY is wired; monthly fails closed. */
+  pricePlusMonthly: string | null;
   priceStudentSemester: string;
   appUrl: string;
 };
@@ -22,21 +32,26 @@ export function stripeTestConfig(
   if (!/^(sk|rk)_test_/.test(secretKey)) return null;
   const webhookSecret = env.STRIPE_WEBHOOK_SECRET ?? "";
   const pricePlusYearly = env.STRIPE_PRICE_PLUS_YEARLY ?? "";
+  const pricePlusMonthlyRaw = env.STRIPE_PRICE_PLUS_MONTHLY ?? "";
   const priceStudentSemester = env.STRIPE_PRICE_STUDENT_SEMESTER ?? "";
   if (!webhookSecret.startsWith("whsec_")) return null;
   if (!pricePlusYearly.startsWith("price_") || !priceStudentSemester.startsWith("price_")) return null;
+  // Monthly is additive: a missing/invalid monthly price disables only the
+  // monthly option, never the already-wired yearly/student checkout.
+  const pricePlusMonthly = pricePlusMonthlyRaw.startsWith("price_") ? pricePlusMonthlyRaw : null;
   const appUrl = (env.NEXT_PUBLIC_APP_URL ?? "https://aeviaplan.com").replace(/\/$/, "");
-  return { secretKey, webhookSecret, pricePlusYearly, priceStudentSemester, appUrl };
+  return { secretKey, webhookSecret, pricePlusYearly, pricePlusMonthly, priceStudentSemester, appUrl };
 }
 
 /**
- * Checkout form params. Plus €84/yr is a subscription (auto-renews, portal
- * cancel). Student €24/semester is a ONE-TIME payment — no subscription
+ * Checkout form params. Plus is a subscription (auto-renews, portal
+ * cancel): €84/year or €9/month, same entitlement either interval.
+ * Student €24/semester is a ONE-TIME payment — no subscription
  * object exists, so auto-charge after the free semester is structurally
  * impossible; each semester is a fresh, explicit Checkout.
  * Prices must be created tax-inclusive (tax_behavior=inclusive, EUR) with a
  * SaaS tax code in the Stripe test dashboard; automatic_tax then carves VAT
- * out of the €84/€24 the customer sees.
+ * out of the €84/€9/€24 the customer sees.
  */
 export function checkoutParams(
   config: StripeBillingConfig,
@@ -45,19 +60,34 @@ export function checkoutParams(
   customerId: string | null,
   email: string,
 ): Record<string, string> {
+  const isPlus = choice !== "student";
+  const price =
+    choice === "plus_yearly"
+      ? config.pricePlusYearly
+      : choice === "plus_monthly"
+        ? config.pricePlusMonthly
+        : config.priceStudentSemester;
+  if (!price) throw new Error("Plus monthly price is not configured.");
+  const interval = choice === "plus_monthly" ? "month" : choice === "plus_yearly" ? "year" : "semester";
   const base: Record<string, string> = {
-    mode: choice === "plus" ? "subscription" : "payment",
-    "line_items[0][price]": choice === "plus" ? config.pricePlusYearly : config.priceStudentSemester,
+    mode: isPlus ? "subscription" : "payment",
+    "line_items[0][price]": price,
     "line_items[0][quantity]": "1",
     success_url: `${config.appUrl}/settings/password?billing=success`,
     cancel_url: `${config.appUrl}/settings/password?billing=cancelled`,
     client_reference_id: userId,
     "metadata[user_id]": userId,
-    "metadata[plan]": choice,
+    // Entitlement plan stays "plus" for both intervals; choice/interval
+    // carry the billing cadence for webhook period + refund maths.
+    "metadata[plan]": isPlus ? "plus" : "student",
+    "metadata[billing_choice]": choice,
+    "metadata[billing_interval]": interval,
     "automatic_tax[enabled]": "true",
     billing_address_collection: "required",
     "tax_id_collection[enabled]": "true",
-    allow_promotion_codes: "false",
+    // Promotion codes on Plus (either interval) only; Student never stacks
+    // a promo on top of the free-semester / €24 semester pricing.
+    allow_promotion_codes: isPlus ? "true" : "false",
     // EU consumer withdrawal: express request to start immediately +
     // acknowledgement of proportionate payment, shown at Checkout submit.
     "custom_text[submit][message]":
@@ -72,9 +102,11 @@ export function checkoutParams(
     base.customer_email = email;
     if (choice === "student") base.customer_creation = "always";
   }
-  if (choice === "plus") {
+  if (isPlus) {
     base["subscription_data[metadata][user_id]"] = userId;
     base["subscription_data[metadata][plan]"] = "plus";
+    base["subscription_data[metadata][billing_choice]"] = choice;
+    base["subscription_data[metadata][billing_interval]"] = interval;
   } else {
     base["payment_intent_data[metadata][user_id]"] = userId;
     base["payment_intent_data[metadata][plan]"] = "student";
@@ -156,6 +188,25 @@ export function withdrawalEligible(paidAtIso: string | null | undefined, now = n
   const paid = Date.parse(paidAtIso);
   if (Number.isNaN(paid)) return false;
   return now.getTime() - paid <= WITHDRAWAL_WINDOW_DAYS * 24 * 60 * 60 * 1000 && paid <= now.getTime();
+}
+
+/**
+ * Paid period length in days for withdrawal refunds. Prefer the actual
+ * subscription/semester period (Plus monthly ~30, yearly ~365, Student
+ * ~182); fall back to plan defaults when period stamps are missing.
+ */
+export function billingPeriodDays(
+  plan: string | null | undefined,
+  periodStartIso: string | null | undefined,
+  periodEndIso: string | null | undefined,
+): number {
+  const start = periodStartIso ? Date.parse(periodStartIso) : NaN;
+  const end = periodEndIso ? Date.parse(periodEndIso) : NaN;
+  if (Number.isFinite(start) && Number.isFinite(end) && end > start) {
+    const days = Math.round((end - start) / (24 * 60 * 60 * 1000));
+    if (days >= 1 && days <= 400) return days;
+  }
+  return plan === "student" ? 182 : 365;
 }
 
 /**
