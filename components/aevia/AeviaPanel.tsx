@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { AeviaArc } from "@/components/brand/AeviaArc";
+import { AeviaWordmark } from "@/components/brand/AeviaWordmark";
 import { useStore } from "@/lib/store";
 import { deriveMetrics } from "@/lib/plan-health";
 import { CreateTaskModal } from "@/components/tasks/CreateTaskModal";
@@ -39,8 +39,7 @@ export function AeviaPanel({ variant = "rail" }: { variant?: "rail" | "hero" }) 
     <>
       <div className={`card ${variant === "hero" ? "p-8" : "p-5"}`}>
         <div className="mb-4 flex items-center gap-3">
-          <AeviaArc size={variant === "hero" ? 36 : 22} pulse={pulse} />
-          <span className="wordmark text-[12px] text-fg-muted">AEVIA</span>
+          <AeviaWordmark size={variant === "hero" ? "lg" : "md"} state={pulse ? "thinking" : "idle"} />
         </div>
         <p className={variant === "hero" ? "text-fg text-[22px] leading-8" : "text-fg text-[15px] leading-6"}>
           {summary}

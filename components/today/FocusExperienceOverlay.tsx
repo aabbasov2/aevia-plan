@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { CalendarDays, ChevronRight, Minimize2 } from "lucide-react";
 import { format } from "date-fns";
-import { AeviaArc } from "@/components/brand/AeviaArc";
+import { AeviaWordmark } from "@/components/brand/AeviaWordmark";
 import { useStore } from "@/lib/store";
 import { FocusWidget } from "./FocusWidget";
 import { FocusProgressCard } from "./FocusArtifact";
@@ -73,7 +73,7 @@ export function FocusExperienceOverlay() {
         className="relative z-10 mx-auto flex min-h-dvh w-full flex-col px-5 pb-3 pt-5 sm:px-8 sm:pb-5 sm:pt-7 lg:px-12"
       >
         <header className="flex items-start justify-between gap-4">
-          <div className="flex items-center gap-3 pt-1"><AeviaArc size={34} /><span className="font-serif text-[25px] leading-none tracking-[-0.03em] text-[#eee2d2]">aevia</span></div>
+          <div className="pt-1"><AeviaWordmark size="lg" /></div>
           <div className="flex items-start gap-3 sm:gap-5">
             <div className="hidden pt-1 sm:block"><button type="button" onClick={() => setOpen(false)} className="inline-flex h-9 items-center gap-2 rounded-full px-3 text-[11px] text-white/50 transition hover:bg-white/[0.045] hover:text-white/85"><Minimize2 size={13}/> Exit focus</button></div>
             <div className="text-right">

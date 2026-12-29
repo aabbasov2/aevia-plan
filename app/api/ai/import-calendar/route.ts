@@ -1,12 +1,14 @@
 import { NextResponse } from "next/server";
+import { requireAiUser } from "@/lib/api-guard";
+import { AI_VISION_WEIGHT, reserveAiCall } from "@/lib/ai-quota";
+import { generateGroqContent } from "@/lib/groq";
 
 export const maxDuration = 60;
 
-const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 const EVENT_KINDS = ["meeting", "task", "focus"] as const;
 const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
-const VISION_MODELS = ["qwen/qwen3.8-27b", "qwen/qwen3.6-27b"] as const;
 
 type EventKind = (typeof EVENT_KINDS)[number];
 type ExtractedEvent = {
@@ -29,7 +31,8 @@ const INSTRUCTIONS = [
 ].join(" ");
 
 export async function POST(request: Request) {
-  const groqKey = process.env.GROQ_API_KEY;
+  const guard = await requireAiUser(request);
+  if (guard.response) return guard.response;
 
   let body: { image?: unknown; mimeType?: unknown; today?: unknown; timeZone?: unknown };
   try { body = await request.json(); } catch { return NextResponse.json({ error: "Send a valid image to import." }, { status: 400 }); }
@@ -38,68 +41,93 @@ export async function POST(request: Request) {
   }
   const base64 = body.image.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, "");
   if (!base64 || base64.length > Math.ceil(MAX_IMAGE_BYTES * 4 / 3) + 8 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) {
-    return NextResponse.json({ error: "The screenshot is empty or larger than 8 MB." }, { status: 400 });
+    return NextResponse.json({ error: "The screenshot is empty or larger than 5 MB." }, { status: 400 });
   }
   if (Math.floor(base64.length * 3 / 4) > MAX_IMAGE_BYTES) {
-    return NextResponse.json({ error: "The screenshot must be 8 MB or smaller." }, { status: 400 });
+    return NextResponse.json({ error: "The screenshot must be 5 MB or smaller." }, { status: 400 });
   }
-  if (!groqKey) {
-    return NextResponse.json({ error: "Add GROQ_API_KEY to .env.local, then restart Aevia." }, { status: 503 });
+  if (!matchesDeclaredImageType(base64, body.mimeType)) {
+    return NextResponse.json({ error: "Choose a PNG, JPG, or WebP calendar screenshot." }, { status: 400 });
+  }
+  if (!process.env.GROQ_API_KEY) {
+    return NextResponse.json({ error: "Aevia AI is temporarily unavailable. Please try again later." }, { status: 503 });
   }
 
   const today = typeof body.today === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.today) ? body.today : new Date().toISOString().slice(0, 10);
-  let events: ExtractedEvent[] = [];
-  const failures: string[] = [];
-  for (const [index, model] of VISION_MODELS.entries()) {
-    try {
-      const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${groqKey}` },
-        body: JSON.stringify({
-          model,
-          messages: [
-            { role: "system", content: `${INSTRUCTIONS}\nUser's current local date: ${today}.` },
-            { role: "user", content: [
-              { type: "text", text: "Transcribe the timed events from this calendar image." },
-              { type: "image_url", image_url: { url: `data:${body.mimeType};base64,${base64}` } },
-            ] },
-          ],
-          response_format: { type: "json_object" },
-          max_completion_tokens: 8192,
-          reasoning_effort: "none",
-        }),
-        signal: AbortSignal.timeout(25_000),
-      });
-      if (!response.ok) {
-        const detail = await response.json().catch(() => null);
-        const errorCode = typeof detail?.error?.code === "string" ? detail.error.code : "unknown";
-        failures.push(`${model}:${response.status}:${errorCode}`);
-        console.warn("Calendar import model failed", { model, status: response.status, code: errorCode, fallback: index < VISION_MODELS.length - 1 });
-        if (response.status === 401 || response.status === 403) {
-          return NextResponse.json({ error: "Groq rejected GROQ_API_KEY. Check the key in your environment and restart Aevia." }, { status: 502 });
-        }
-        continue;
-      }
 
-      const responseBody = await response.json();
-      const candidate = parseModelJson(responseBody.choices?.[0]?.message?.content);
-      if (!isRecord(candidate) || !Array.isArray(candidate.events)) {
-        failures.push(`${model}:invalid_json`);
-        console.warn("Calendar import model returned invalid event data", { model, fallback: index < VISION_MODELS.length - 1 });
-        continue;
-      }
-      events = normalizeEvents(candidate, today);
-      console.info("Calendar import Groq extraction", { model, eventCount: events.length });
-      return NextResponse.json({ events });
-    } catch (error) {
-      const reason = error instanceof Error && error.name === "TimeoutError" ? "timeout" : "network_failure";
-      failures.push(`${model}:${reason}`);
-      console.warn("Calendar import model request failed", { model, reason, fallback: index < VISION_MODELS.length - 1 });
-    }
+  // Vision counts 3 quota units (cost). Reserve after image validation so
+  // rejected uploads never consume allowance; refund on provider failure.
+  const reservation = await reserveAiCall({
+    userId: guard.userId,
+    plan: guard.plan,
+    weight: AI_VISION_WEIGHT,
+    idempotencyKey: request.headers.get("idempotency-key"),
+  });
+  if (!reservation.allowed) {
+    return NextResponse.json(reservation.body, {
+      status: reservation.status,
+      headers: { "Retry-After": String(reservation.retryAfterSeconds) },
+    });
   }
 
-  console.error("Calendar import exhausted vision models", { failures });
-  return NextResponse.json({ error: "Aevia's calendar reader is temporarily unavailable. Please try again in a moment." }, { status: 503 });
+  try {
+    // Qwen vision-only via the shared Groq helper: same fallback, timeout
+    // and cost recording as every other AI route (no direct fetch here).
+    const response = await generateGroqContent(
+      {
+        systemInstruction: {
+          parts: [{ text: `${INSTRUCTIONS}\nUser's current local date: ${today}.` }],
+        },
+        contents: [{
+          role: "user",
+          parts: [
+            { text: "Transcribe the timed events from this calendar image." },
+            { inline_data: { mime_type: body.mimeType, data: base64 } },
+          ],
+        }],
+        generationConfig: {
+          responseMimeType: "application/json",
+          maxOutputTokens: 8192,
+          reasoningEffort: "none",
+        },
+      },
+      {
+        kind: "vision",
+        route: "import-calendar",
+        spendReserveMicroEur: reservation.spendReserveMicroEur,
+        onSpendRecorded: reservation.markSpendRecorded,
+        validateText: (text) => {
+          const candidate = parseModelJson(text);
+          return isRecord(candidate) && Array.isArray(candidate.events);
+        },
+      },
+    );
+    if (!response.ok) {
+      await reservation.refund();
+      console.warn("Calendar import failed", { status: response.status });
+      if (response.status === 401 || response.status === 403) {
+        return NextResponse.json({ error: "Aevia AI is temporarily unavailable. Please try again later." }, { status: 502 });
+      }
+      return NextResponse.json({ error: "Aevia's calendar reader is temporarily unavailable. Please try again in a moment." }, { status: 503 });
+    }
+    const data = await response.json();
+    const text = data.candidates?.[0]?.content?.parts?.map((part: { text?: string }) => part.text ?? "").join("");
+    const candidate = parseModelJson(text);
+    if (!isRecord(candidate) || !Array.isArray(candidate.events)) {
+      await reservation.refund();
+      console.warn("Calendar import returned invalid event data");
+      return NextResponse.json({ error: "Aevia's calendar reader is temporarily unavailable. Please try again in a moment." }, { status: 503 });
+    }
+    const events = normalizeEvents(candidate, today);
+    console.info("Calendar import extraction", { eventCount: events.length });
+    return NextResponse.json({ events });
+  } catch (error) {
+    await reservation.refund();
+    console.warn("Calendar import request failed", {
+      reason: error instanceof Error && error.name === "AbortError" ? "timeout" : "network_failure",
+    });
+    return NextResponse.json({ error: "Aevia's calendar reader is temporarily unavailable. Please try again in a moment." }, { status: 503 });
+  }
 }
 
 function parseModelJson(value: unknown): unknown {
@@ -213,4 +241,19 @@ function isRealDate(value: string): boolean {
   const [year, month, day] = value.split("-").map(Number);
   const date = new Date(Date.UTC(year, month - 1, day));
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+function matchesDeclaredImageType(base64: string, mimeType: string): boolean {
+  // Verify magic bytes so the declared type cannot disguise another format.
+  const head = Buffer.from(base64.slice(0, 32), "base64");
+  if (mimeType === "image/png") {
+    return head.length >= 8 && head.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  }
+  if (mimeType === "image/jpeg") {
+    return head.length >= 3 && head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff;
+  }
+  if (mimeType === "image/webp") {
+    return head.length >= 12 && head.toString("ascii", 0, 4) === "RIFF" && head.toString("ascii", 8, 12) === "WEBP";
+  }
+  return false;
 }

@@ -1,11 +1,14 @@
 "use client";
 
+import { track } from "@/lib/analytics";
+import { aiFetch } from "@/lib/ai-busy";
 import { useEffect, useState } from "react";
 import { AlertTriangle, ArrowLeft, LoaderCircle, RotateCcw, X } from "lucide-react";
 import { format } from "date-fns";
 import { formatHm } from "@/lib/time";
 import { useStore, type RecoveryChange } from "@/lib/store";
 import type { DayRecoveryProposal } from "@/lib/recovery";
+import { AiDisclosure } from "@/components/privacy/AiDisclosure";
 
 type Interpretation = {
   kind: "unavailable_window" | "meeting_overrun" | "clarification";
@@ -63,7 +66,7 @@ export function DayRecoveryModal({ open, onOpenChange, initialDescription }: {
         .filter((event) => !event.cancelled && new Date(event.start) >= new Date(now.getTime() - 12 * 60 * 60_000))
         .slice(0, 100)
         .map((event) => ({ id: event.id, title: event.title, start: event.start, durationMinutes: event.durationMinutes, kind: event.kind }));
-      const response = await fetch("/api/ai/interpret-disruption", {
+      const response = await aiFetch("/api/ai/interpret-disruption", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -138,6 +141,8 @@ export function DayRecoveryModal({ open, onOpenChange, initialDescription }: {
   function applyPlan() {
     if (!proposal) return;
     applyDayRecovery(proposal);
+    track("disruption_replan_applied");
+    track("ai_proposal_accepted", { surface: "disruption" });
     setComplete(true);
   }
 
@@ -204,6 +209,7 @@ export function DayRecoveryModal({ open, onOpenChange, initialDescription }: {
           </div>
         ) : (
           <div className="space-y-4">
+            <AiDisclosure />
             <p className="text-[13px] leading-5 text-fg-muted">Tell Aevia what disrupted your day. It will keep your fixed events in place and suggest a new schedule for flexible task blocks.</p>
             <textarea
               className="input"

@@ -1,8 +1,8 @@
 import { addDays, addMinutes, isBefore, startOfDay } from "date-fns";
-import type { CalendarEvent, PlannerPreferences, Task } from "./types";
-import { weekStart } from "./time";
-import { DEFAULT_PLANNER_PREFERENCES } from "./preferences";
-import { expandCalendarEventOccurrences, isBlockingCalendarEvent } from "./calendar-conflicts";
+import type { CalendarEvent, PlannerPreferences, Task } from "./types.ts";
+import { weekStart } from "./time.ts";
+import { DEFAULT_PLANNER_PREFERENCES } from "./preferences.ts";
+import { expandCalendarEventOccurrences, isBlockingCalendarEvent } from "./calendar-conflicts.ts";
 
 const SLOT = 10;
 const MAX_FOCUS_BLOCK_MINUTES = 120;
@@ -20,6 +20,15 @@ type PlannedBlock = {
   durationMinutes: number;
 };
 
+/** Work window clamped by the optional sleep guardrail. */
+export function effectiveWindow(preferences: PlannerPreferences) {
+  let start = preferences.workStartMinutes;
+  let end = preferences.workEndMinutes;
+  const { sleepStartMinutes: ss, sleepEndMinutes: se } = preferences;
+  if (typeof se === "number" && se > 0 && se < end) start = Math.max(start, se);
+  if (typeof ss === "number" && ss > start && ss < 24 * 60) end = Math.min(end, ss);
+  return { start, end: Math.max(end, start) };
+}
 export function planningWeekStart(now: Date) {
   const currentWeek = weekStart(now);
   return now.getDay() === 0 || now.getDay() === 6
@@ -42,6 +51,13 @@ export function buildPlan(
     start: addMinutes(new Date(occurrence.start), -preferences.bufferMinutes),
     end: addMinutes(new Date(occurrence.end), preferences.bufferMinutes),
   }));
+  const win = effectiveWindow(preferences);
+  if (preferences.lunchEnabled !== false && preferences.lunchDurationMinutes > 0) {
+    for (let day = 0; day < 5; day += 1) {
+      const lunchStart = addMinutes(startOfDay(addDays(ws, day)), preferences.lunchStartMinutes);
+      occupied.push({ start: lunchStart, end: addMinutes(lunchStart, preferences.lunchDurationMinutes) });
+    }
+  }
   const blocks: PlannedBlock[] = [];
   const unscheduled: string[] = [];
   const scheduledByTask = new Map<string, number>();
@@ -68,11 +84,11 @@ export function buildPlan(
 
     const fallbackDeadline = addMinutes(
       startOfDay(addDays(ws, 4)),
-      preferences.workEndMinutes
+      win.end
     );
     const firstPlanningSlot = addMinutes(
       startOfDay(ws),
-      preferences.workStartMinutes
+      win.start
     );
     const earliestPlanningTime = isCurrentWeek && now > firstPlanningSlot
       ? now
@@ -101,9 +117,9 @@ export function buildPlan(
       for (let day = 0; day < 5 && !placed; day += 1) {
         const dayStart = startOfDay(addDays(ws, day));
         const earliest = isCurrentWeek && day === now.getDay() - 1
-          ? Math.max(preferences.workStartMinutes, now.getHours() * 60 + now.getMinutes())
-          : preferences.workStartMinutes;
-        for (let minute = Math.ceil(earliest / SLOT) * SLOT; minute + requiredMinutes <= preferences.workEndMinutes; minute += SLOT) {
+          ? Math.max(win.start, now.getHours() * 60 + now.getMinutes())
+          : win.start;
+        for (let minute = Math.ceil(earliest / SLOT) * SLOT; minute + requiredMinutes <= win.end; minute += SLOT) {
           const slotStart = addMinutes(dayStart, minute);
           const slotEnd = addMinutes(slotStart, requiredMinutes);
           if (isBefore(schedulingDeadline, slotEnd) || overlaps(slotStart, slotEnd, occupied)) continue;

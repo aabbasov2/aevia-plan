@@ -29,8 +29,8 @@ export default function CommitmentsPage() {
   }, 0);
 
   return (
-    <div className="mx-auto max-w-[1240px] px-10 py-14">
-      <div className="grid grid-cols-[1fr_320px] gap-10">
+    <div className="mx-auto max-w-[1240px] px-4 py-8 sm:px-6 sm:py-10 lg:px-10 lg:py-14">
+      <div className="grid grid-cols-1 gap-10 lg:grid-cols-[1fr_320px]">
         <div className="fade-in">
           <div className="flex items-end justify-between">
             <div>

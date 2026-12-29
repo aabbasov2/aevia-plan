@@ -3,16 +3,29 @@
 import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AeviaWordmark } from "@/components/brand/AeviaWordmark";
+import {
+  AuthHeading,
+  AuthShell,
+  FormError,
+  PasswordField,
+  linkClass,
+  mapAuthError,
+  primaryButtonClass,
+  PrimaryButton,
+  useAuthParams,
+} from "@/components/auth/AuthShell";
 import { createClient } from "@/lib/supabase/client";
 
 export default function ResetPasswordPage() {
   const router = useRouter();
+  const params = useAuthParams();
   const [ready, setReady] = useState<boolean | null>(null);
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [passwordError, setPasswordError] = useState("");
+  const [confirmError, setConfirmError] = useState("");
+  const [formError, setFormError] = useState("");
 
   useEffect(() => {
     createClient().auth.getUser()
@@ -22,40 +35,66 @@ export default function ResetPasswordPage() {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (password.length < 12) return setError("Choose a password with at least 12 characters.");
-    if (password !== confirm) return setError("The passwords don’t match.");
+    if (busy) return;
+    setPasswordError(
+      password.length >= 12 ? "" : `Add ${12 - password.length} more character${12 - password.length === 1 ? "" : "s"}.`,
+    );
+    setConfirmError(password === confirm ? "" : "The passwords don’t match.");
+    if (password.length < 12 || password !== confirm) return;
     setBusy(true);
-    setError("");
-    const { error: updateError } = await createClient().auth.updateUser({ password });
-    setBusy(false);
-    if (updateError) return setError("We couldn’t update your password. Request a new reset link and try again.");
-    router.replace("/today");
-    router.refresh();
+    setFormError("");
+    try {
+      const { error } = await createClient().auth.updateUser({ password });
+      if (error) {
+        setFormError(mapAuthError(error, "We couldn’t save your new password. Request a new code and try again."));
+        return;
+      }
+      router.replace(params.next);
+      router.refresh();
+    } catch {
+      setFormError("You appear to be offline, or password reset is unavailable right now. Try again in a moment.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center px-5 py-12">
-      <section className="card w-full max-w-[420px] p-6 sm:p-8">
-        <AeviaWordmark size="md" />
-        <h1 className="mt-8 text-[22px] font-medium text-fg">Choose a new password</h1>
-        {ready === null ? <p className="mt-4 text-[13px] text-fg-muted">Checking your reset link…</p> : !ready ? (
+    <AuthShell>
+      <AuthHeading title="Choose a new password" subcopy="12 characters or more. A short phrase works well." />
+      <div className="mt-8">
+        {ready === null ? (
+          <p role="status" aria-live="polite" className="text-[14px] text-fg-muted">Checking your reset link…</p>
+        ) : !ready ? (
           <>
-            <p role="alert" className="mt-4 rounded-lg border border-rose-300/20 bg-rose-300/5 px-3 py-2.5 text-[12px] leading-5 text-[#efa2ab]">This reset link is invalid or has expired.</p>
-            <Link href="/forgot-password" className="btn btn-gold mt-6 h-11 w-full justify-center">Request a new link</Link>
+            <FormError message="This reset link is invalid or has expired." />
+            <Link href="/forgot-password" className={`${primaryButtonClass} mt-6`}>Request a new code</Link>
+            <p className="mt-6 text-[14px] text-fg-muted">
+              <Link href="/signin" className={linkClass}>Back to sign in</Link>
+            </p>
           </>
         ) : (
-          <form className="mt-6 space-y-4" onSubmit={submit}>
-            <label className="block text-[12px] font-medium text-fg-muted">New password
-              <input className="input mt-1.5" type="password" autoComplete="new-password" minLength={12} required value={password} onChange={(event) => setPassword(event.target.value)} />
-            </label>
-            <label className="block text-[12px] font-medium text-fg-muted">Confirm new password
-              <input className="input mt-1.5" type="password" autoComplete="new-password" minLength={12} required value={confirm} onChange={(event) => setConfirm(event.target.value)} />
-            </label>
-            {error && <p role="alert" className="rounded-lg border border-rose-300/20 bg-rose-300/5 px-3 py-2.5 text-[12px] text-[#efa2ab]">{error}</p>}
-            <button type="submit" disabled={busy} className="btn btn-gold h-11 w-full justify-center">{busy ? "Saving…" : "Save new password"}</button>
+          <form className="flex flex-col gap-4" onSubmit={submit} aria-busy={busy} noValidate>
+            <PasswordField
+              id="reset-password"
+              label="New password"
+              value={password}
+              onChange={setPassword}
+              autoComplete="new-password"
+              error={passwordError}
+            />
+            <PasswordField
+              id="reset-password-confirm"
+              label="Confirm new password"
+              value={confirm}
+              onChange={setConfirm}
+              autoComplete="new-password"
+              error={confirmError}
+            />
+            <FormError message={formError} />
+            <PrimaryButton busy={busy} busyLabel="Checking…" className="mt-2">Save password</PrimaryButton>
           </form>
         )}
-      </section>
-    </main>
+      </div>
+    </AuthShell>
   );
 }

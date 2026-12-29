@@ -4,10 +4,10 @@ import type { FocusArtifactStyle } from "@/lib/types";
 export function FocusLandscape({ style }: { style: FocusArtifactStyle }) {
   return <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
     <Image
-      src={`/focus-artifacts/${style}-scene-hq.webp`}
+      src={`/focus-world-v3/${style}.webp`}
       alt=""
-      width={1774}
-      height={887}
+      width={1600}
+      height={1000}
       unoptimized
       priority
       className="absolute bottom-[-2vh] left-1/2 h-auto w-[min(94vw,760px)] max-w-none -translate-x-1/2 opacity-[.55]"

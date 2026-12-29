@@ -1,5 +1,7 @@
 "use client";
 
+import { useGenieClose } from "@/components/ui/transitions";
+
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { useStore, type ConflictReplanProposal } from "@/lib/store";
@@ -47,6 +49,7 @@ export function CreateEventModal({
   const [project, setProject] = useState<ProjectKey>("work");
   const [message, setMessage] = useState<string | null>(null);
   const [conflictProposal, setConflictProposal] = useState<ConflictReplanProposal | null>(null);
+  const { closing, close } = useGenieClose(open, onOpenChange);
 
   useEffect(() => {
     if (!open) return;
@@ -88,15 +91,15 @@ export function CreateEventModal({
     }
     setTitle("");
     setMessage(null);
-    onOpenChange(false);
+    close();
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay)] p-4 fade-in sm:p-6" onClick={() => onOpenChange(false)}>
-      <div className="card-raised max-h-[calc(100vh-2rem)] w-full max-w-lg overflow-y-auto p-5 fade-in sm:p-6" onClick={(event) => event.stopPropagation()}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay)] p-4 fade-in sm:p-6" onClick={() => close()}>
+      <div className={`card-raised max-h-[calc(100vh-2rem)] w-full max-w-lg overflow-y-auto p-5 fade-in sm:p-6 ${closing ? "genie-closing" : ""}`} onClick={(event) => event.stopPropagation()}>
         <div className="mb-5 flex items-center justify-between">
           <h2 className="h2 text-fg">New calendar event</h2>
-          <button className="btn-ghost btn h-8 w-8 p-0" onClick={() => onOpenChange(false)} aria-label="Close">
+          <button className="btn-ghost btn h-8 w-8 p-0" onClick={() => close()} aria-label="Close">
             <X size={14} />
           </button>
         </div>
@@ -104,12 +107,12 @@ export function CreateEventModal({
         {conflictProposal ? (
           <ConflictReplanPanel
             proposal={conflictProposal}
-            onDismiss={() => onOpenChange(false)}
+            onDismiss={() => close()}
             onApply={() => {
               const applied = applyConflictReplan(conflictProposal);
               if (applied) {
                 setConflictProposal(null);
-                onOpenChange(false);
+                close();
               }
               return applied;
             }}
@@ -159,7 +162,7 @@ export function CreateEventModal({
         {!conflictProposal && (
           <div className="mt-6 flex justify-end gap-2">
             <>
-              <button className="btn" onClick={() => onOpenChange(false)}>Cancel</button>
+              <button className="btn" onClick={() => close()}>Cancel</button>
               <button className="btn btn-gold" onClick={submit}>Add event</button>
             </>
           </div>

@@ -5,7 +5,7 @@ import { AeviaWordmark } from "@/components/brand/AeviaWordmark";
 
 export default function ErrorPage({ reset }: { error: Error & { digest?: string }; reset: () => void }) {
   return (
-    <main className="flex min-h-screen items-center justify-center px-5 py-12">
+    <main id="main-content" tabIndex={-1} className="flex min-h-screen items-center justify-center px-5 py-12">
       <section className="card w-full max-w-md p-8 text-center">
         <div className="flex justify-center"><AeviaWordmark size="md" /></div>
         <h1 className="mt-8 text-[28px] font-medium text-fg">Something interrupted the plan.</h1>

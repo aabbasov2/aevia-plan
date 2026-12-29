@@ -1,7 +1,9 @@
 "use client";
 
+import { aiFetch } from "@/lib/ai-busy";
 import { useMemo, useRef, useState } from "react";
 import { CalendarDays, Check, ChevronLeft, ChevronRight, FileImage, FileText, ImagePlus, LoaderCircle, Sparkles, Upload, X } from "lucide-react";
+import { AiDisclosure } from "@/components/privacy/AiDisclosure";
 import { addDays, addMonths, subDays } from "date-fns";
 import type { CalendarEvent } from "@/lib/types";
 import { calendarEventInterval, findCalendarOverlaps } from "@/lib/calendar-conflicts";
@@ -185,7 +187,7 @@ export function CalendarImportModal({ open, onClose, events, onImport }: {
     try {
       const image = await readAsDataUrl(nextFile);
       const localDate = new Intl.DateTimeFormat("en-CA").format(new Date());
-      const response = await fetch("/api/ai/import-calendar", {
+      const response = await aiFetch("/api/ai/import-calendar", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ image, mimeType: nextFile.type, today: localDate, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
       });
@@ -246,6 +248,7 @@ export function CalendarImportModal({ open, onClose, events, onImport }: {
           <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl border border-[var(--gold)]/25 bg-[var(--gold)]/10 text-gold"><CalendarDays size={22} /></div>
           <p className="mt-4 text-sm text-fg">Import a calendar</p>
           <p className="mx-auto mt-1 max-w-md text-xs leading-5 text-fg-muted">Upload a calendar screenshot or .ics file. Choose which dates to import from .ics files, then review events and overlaps before adding them.</p>
+          <AiDisclosure storageKey="aevia-ai-screenshot-disclosure-dismissed" className="mx-auto mt-4 max-w-md text-left">Calendar <strong className="font-medium text-fg">screenshots</strong> are sent to <strong className="font-medium text-fg">Groq</strong>, our AI provider, to read the events. Only upload screenshots you are comfortable sharing, and review extracted events before adding them.{" "}</AiDisclosure>
           <div className="mt-5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/35 p-4 text-left">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div><p className="text-xs text-fg">Import date range</p><p className="mt-1 text-[10px] text-fg-subtle">Applies to .ics files, including repeating events</p></div>
@@ -256,6 +259,8 @@ export function CalendarImportModal({ open, onClose, events, onImport }: {
               <label className="text-[10px] text-fg-subtle">Through<input type="date" value={rangeEnd} min={rangeStart} onChange={(event) => updateRangeEnd(event.target.value)} className="mt-1 h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 text-xs text-fg outline-none focus:border-gold" /></label>
             </div>
           </div>
+          {/* Local blob preview; next/image cannot optimize object URLs. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
           {previewUrl && <img src={previewUrl} alt="Selected calendar screenshot" className="mx-auto mt-5 max-h-40 max-w-full rounded-lg border border-[var(--border)] object-contain" />}
           <div onDragEnter={(e) => { e.preventDefault(); setDragging(true); }} onDragOver={(e) => e.preventDefault()} onDragLeave={() => setDragging(false)} onDrop={(e) => { e.preventDefault(); setDragging(false); const dropped = e.dataTransfer.files[0]; if (dropped) handleFile(dropped); }} className={`mt-5 flex min-h-44 w-full flex-col items-center justify-center rounded-xl border border-dashed px-5 transition ${dragging ? "border-gold bg-[var(--gold)]/10" : "border-[var(--border-strong)] bg-[var(--surface-2)]/40"}`}>
             {busy ? <><LoaderCircle size={25} className="animate-spin text-gold" /><span className="mt-3 text-sm text-fg">{file?.name.toLowerCase().endsWith(".ics") ? "Reading calendar events" : "Finding events and times"}</span><span className="mt-1 text-xs text-fg-muted">This may take a few seconds…</span></> : <><ImagePlus size={24} className="text-gold" /><span className="mt-3 text-sm text-fg">Drop a screenshot or .ics file here</span><span className="mt-1 text-xs text-fg-muted">or choose a file from your device</span><span className="mt-4 flex flex-wrap justify-center gap-2"><button type="button" className="btn btn-gold h-9 px-4" onClick={() => inputRef.current?.click()}><Upload size={13} />Choose screenshot</button><button type="button" className="btn h-9 px-4" onClick={() => icsInputRef.current?.click()}><FileText size={13} />Choose .ics file</button></span><span className="mt-3 text-[10px] text-fg-subtle">PNG, JPG, WebP, or ICS · Up to 8 MB</span></>}

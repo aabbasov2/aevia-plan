@@ -2,14 +2,13 @@
 
 import { PlanHealthCard } from "@/components/aevia/PlanHealthCard";
 import { TodayCommandPanel } from "@/components/aevia/TodayCommandPanel";
-import { AeviaArc } from "@/components/brand/AeviaArc";
+import { AeviaWordmark } from "@/components/brand/AeviaWordmark";
 
 export default function AeviaPage() {
   return (
-    <div className="mx-auto max-w-[900px] px-10 py-20 fade-in">
+    <div className="mx-auto max-w-[900px] px-5 py-12 sm:px-10 sm:py-20 fade-in">
       <div className="flex flex-col items-center text-center">
-        <AeviaArc size={64} />
-        <div className="mt-6 wordmark text-[12px] text-fg-muted">AEVIA · PLAN</div>
+        <AeviaWordmark size="xl" stacked />
         <h1 className="display mt-3 text-fg max-w-[560px]">
           Everything gets done. It&apos;s a matter of when.
         </h1>
@@ -18,14 +17,14 @@ export default function AeviaPage() {
         </p>
       </div>
 
-      <div className="mt-14 grid grid-cols-2 gap-4">
+      <div className="mt-14 grid grid-cols-1 gap-4 lg:grid-cols-2">
         <TodayCommandPanel />
         <PlanHealthCard />
       </div>
 
       <div className="mt-10 card p-6">
         <div className="wordmark text-[11px] text-fg-muted">PRINCIPLES</div>
-        <div className="mt-4 grid grid-cols-3 gap-6">
+        <div className="mt-4 grid grid-cols-1 gap-6 sm:grid-cols-3">
           <Principle
             title="Not a to-do list"
             body="A to-do list ignores time. Aevia respects it."

@@ -1,6 +1,6 @@
 "use client";
 
-import { AeviaArc } from "@/components/brand/AeviaArc";
+import { AeviaWordmark } from "@/components/brand/AeviaWordmark";
 import { Reveal, useStep } from "../Reveal";
 
 export function SlideQuestion() {
@@ -82,10 +82,7 @@ export function SlideQuestion() {
           <Reveal at={3} delay={400}>
             <div className="mt-16 flex items-center gap-4">
               <div className="h-px w-16 bg-[var(--gold)] gold-line" />
-              <AeviaArc size={28} pulse />
-              <span className="wordmark text-[11px] text-fg">
-                AEVIA · PLAN
-              </span>
+              <AeviaWordmark size="lg" />
             </div>
           </Reveal>
         </div>

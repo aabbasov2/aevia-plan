@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { format, isToday, isYesterday } from "date-fns";
-import { Brain, Check, CheckSquare2, Clock3, Lightbulb, MoreHorizontal, Plus, StickyNote, X } from "lucide-react";
+import { Brain, Check, CheckSquare2, Lightbulb, MoreHorizontal, Plus, StickyNote, X } from "lucide-react";
 import { useStore } from "@/lib/store";
 import type { CapturedDistraction } from "@/lib/focus-time";
 

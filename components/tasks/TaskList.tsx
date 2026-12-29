@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo } from "react";
-import { addDays, isAfter, isBefore } from "date-fns";
+import { addDays, isBefore } from "date-fns";
 import { useStore } from "@/lib/store";
 import { TaskCard } from "./TaskCard";
 import { weekStart } from "@/lib/time";
