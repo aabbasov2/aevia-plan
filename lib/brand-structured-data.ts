@@ -1,10 +1,9 @@
 // Brand entity signals for search (Organization / WebSite / SoftwareApplication).
-// sameAs: only profiles Aevia actually owns and controls belong here. As of
-// 2026-12-29 no Aevia brand social profiles are claimed yet (generic "Aevia"
-// handles belong to unrelated products), so this stays empty rather than
-// pointing search engines at someone else's account. Add claimed profile URLs
-// here (Instagram / LinkedIn / etc.) and they flow into Organization + WebSite.
-export const BRAND_SAME_AS: string[] = [];
+// sameAs: only profiles Aevia actually owns and controls belong here.
+// @aeviaplan on Instagram is the brand account (Maya posts there, 2026-12-29);
+// generic "Aevia" handles belong to unrelated products — never list those.
+// Add further claimed profile URLs here and they flow into Organization + WebSite.
+export const BRAND_SAME_AS: string[] = ["https://www.instagram.com/aeviaplan/"];
 
 export const INDEXNOW_KEY = "eb762f464b6a4b3d80761289f0e46838";
 export const INDEXNOW_KEY_PATH = `/${INDEXNOW_KEY}.txt`;
