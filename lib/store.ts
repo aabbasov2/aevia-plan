@@ -77,6 +77,11 @@ type State = {
   events: CalendarEvent[];
   commitments: Commitment[];
   plannerPreferences: PlannerPreferences;
+  onboardingCompleted: boolean;
+  firstPlan: { status: "pending" | "dismissed" | "done"; step: number; capacitySet: boolean };
+  setFirstPlan: (patch: Partial<State["firstPlan"]>) => void;
+  selectedPlan: "free"|"student"|"plus";
+  completeOnboarding: (plan:"free"|"student"|"plus")=>void;
   todayBackground: TodayBackground;
   setTodayBackground: (scene: TodayBackground) => void;
   focusSession: FocusSession | null;
@@ -108,7 +113,9 @@ type State = {
     options?: { autoSchedule?: boolean }
   ) => string;
   scheduleTaskBeforeDeadline: (taskId: string) => void;
-  scheduleUnscheduledTask: (taskId: string) => { scheduled: boolean; scheduledMinutes: number };
+  scheduleUnscheduledTask: (taskId: string) => { scheduled: boolean; scheduledMinutes: number; unscheduledMinutes: number; placedBlocks: Array<{ id: string; start: string; durationMinutes: number }> };
+  createTaskWithOutcome: (t: Omit<Task, "id">, options?: { autoSchedule?: boolean }) => TaskOutcome;
+  undoPlacement: (eventIds: string[]) => void;
   createEvent: (e: Omit<CalendarEvent, "id">) => { created: boolean; movedTask: boolean; eventId?: string; message?: string };
   previewConflictReplan: (eventId: string, occurrenceStart?: string) => ConflictReplanProposal | null;
   applyConflictReplan: (proposal: ConflictReplanProposal) => boolean;
@@ -149,6 +156,13 @@ type State = {
   clearPlan: () => void;
 };
 
+export type TaskOutcome = {
+  taskId: string;
+  placedBlocks: Array<{ id: string; start: string; durationMinutes: number }>;
+  scheduledMinutes: number;
+  unscheduledMinutes: number;
+  reason?: "no-slot" | "outside-capacity" | "deadline-passed";
+};
 export type ConflictReplanProposal = {
   overlaps: CalendarEvent[];
   details: CalendarOverlap[];
@@ -330,6 +344,7 @@ function migratePersistedWorkspace(savedState: Partial<State>, currentState: Sta
     capturedDistractions: migratedThoughts,
     inboxItems: migratedInboxItems,
     assistantMessages: savedState.assistantMessages ?? currentState.assistantMessages,
+    firstPlan: savedState.firstPlan ?? currentState.firstPlan,
     todayBackground: savedState.todayBackground ?? currentState.todayBackground,
   };
 }
@@ -344,6 +359,11 @@ export const useStore = create<State>()(persist((set, get) => ({
   events: [],
   commitments: [],
   plannerPreferences: DEFAULT_PLANNER_PREFERENCES,
+  onboardingCompleted: false,
+  firstPlan: { status: "pending", step: 0, capacitySet: false },
+  setFirstPlan: (patch) => set((s) => ({ firstPlan: { ...s.firstPlan, ...patch } })),
+  selectedPlan: "free",
+  completeOnboarding: (selectedPlan)=>set((s)=>({onboardingCompleted:true,selectedPlan,firstPlan:{...s.firstPlan,status:"done"}})),
   todayBackground: "mountains",
   setTodayBackground: (scene) => set({ todayBackground: scene }),
   focusSession: null,
@@ -552,7 +572,8 @@ export const useStore = create<State>()(persist((set, get) => ({
     set((s) => {
       const lunchChanged =
         preferences.lunchStartMinutes !== s.plannerPreferences.lunchStartMinutes ||
-        preferences.lunchDurationMinutes !== s.plannerPreferences.lunchDurationMinutes;
+        preferences.lunchDurationMinutes !== s.plannerPreferences.lunchDurationMinutes ||
+        preferences.lunchEnabled !== s.plannerPreferences.lunchEnabled;
       return {
         plannerPreferences: preferences,
         events: lunchChanged
@@ -562,6 +583,10 @@ export const useStore = create<State>()(persist((set, get) => ({
     }),
 
   ensureLunchEvents: (baseWeekMs) => {
+    if (get().plannerPreferences.lunchEnabled === false) {
+      set((s) => ({ events: s.events.filter((event) => event.kind !== "lunch") }));
+      return false;
+    }
     let addedLunch = false;
     set((s) => {
       const baseWeek = baseWeekMs ? new Date(baseWeekMs) : weekStart();
@@ -749,11 +774,27 @@ export const useStore = create<State>()(persist((set, get) => ({
     const usedIds = new Set(get().tasks.map((task) => task.id));
     const id = nextEntityId("t", usedIds);
     set((s) => ({ tasks: [{ id, ...t }, ...s.tasks] }));
-    if (t.deadline && options?.autoSchedule !== false) {
-      get().scheduleTaskBeforeDeadline(id);
+    if (options?.autoSchedule !== false) {
+      if (t.deadline) get().scheduleTaskBeforeDeadline(id);
+      else get().scheduleUnscheduledTask(id);
     }
     return id;
   },
+
+  createTaskWithOutcome: (t, options) => {
+    const before = new Set(get().events.map((e) => e.id));
+    const taskId = get().createTask(t, options);
+    const placedBlocks = get().events
+      .filter((e) => e.taskId === taskId && !before.has(e.id) && !e.cancelled)
+      .map((e) => ({ id: e.id, start: e.start, durationMinutes: e.durationMinutes }));
+    const scheduledMinutes = placedBlocks.reduce((sum, b) => sum + b.durationMinutes, 0);
+    const unscheduledMinutes = Math.max(0, t.durationMinutes - scheduledMinutes);
+    const reason = unscheduledMinutes === 0 ? undefined
+      : t.deadline && new Date(t.deadline) <= new Date() ? "deadline-passed" as const
+      : scheduledMinutes > 0 ? "outside-capacity" as const : "no-slot" as const;
+    return { taskId, placedBlocks, scheduledMinutes, unscheduledMinutes, reason };
+  },
+  undoPlacement: (eventIds) => { get().deleteEvents(eventIds); },
 
   createEvent: (e) => {
     const result = { created: true, movedTask: false, eventId: "", message: undefined as string | undefined };
@@ -1321,14 +1362,16 @@ export const useStore = create<State>()(persist((set, get) => ({
   scheduleUnscheduledTask: (taskId) => {
     const now = new Date();
     const task = get().tasks.find((item) => item.id === taskId && !item.completed);
-    if (!task) return { scheduled: false, scheduledMinutes: 0 };
+    if (!task) return { scheduled: false, scheduledMinutes: 0, unscheduledMinutes: 0, placedBlocks: [] };
 
     const targetWeek = planningWeekStart(now);
     get().ensureLunchEvents(targetWeek.getTime());
     const { events, plannerPreferences } = get();
     const plan = buildPlan([task], events, plannerPreferences, now, targetWeek);
-    if (plan.unscheduled.includes(taskId) || plan.blocks.length === 0) {
-      return { scheduled: false, scheduledMinutes: 0 };
+    if (plan.blocks.length === 0) {
+      const already = events.filter((e) => e.taskId === taskId && !e.cancelled && new Date(e.start) >= now)
+        .reduce((sum, e) => sum + e.durationMinutes, 0);
+      return { scheduled: false, scheduledMinutes: 0, unscheduledMinutes: Math.max(0, task.durationMinutes - already), placedBlocks: [] };
     }
 
     const usedIds = new Set(events.map((event) => event.id));
@@ -1344,9 +1387,14 @@ export const useStore = create<State>()(persist((set, get) => ({
       origin: "aevia",
     }));
     set((state) => ({ events: [...state.events, ...additions] }));
+    const scheduledMinutes = additions.reduce((sum, event) => sum + event.durationMinutes, 0);
+    const already = events.filter((e) => e.taskId === taskId && !e.cancelled && new Date(e.start) >= now)
+      .reduce((sum, e) => sum + e.durationMinutes, 0);
     return {
-      scheduled: true,
-      scheduledMinutes: additions.reduce((sum, event) => sum + event.durationMinutes, 0),
+      scheduled: scheduledMinutes > 0,
+      scheduledMinutes,
+      unscheduledMinutes: Math.max(0, task.durationMinutes - already - scheduledMinutes),
+      placedBlocks: additions.map((e) => ({ id: e.id, start: e.start, durationMinutes: e.durationMinutes })),
     };
   },
 }), {

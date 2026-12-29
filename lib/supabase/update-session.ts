@@ -1,16 +1,20 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { isPublicRoute, safeNextPath } from "@/lib/public-routes";
 
 export async function updateSession(request: NextRequest) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
   const pathname = request.nextUrl.pathname;
-  const isSignIn = pathname === "/signin";
+  const isApiRoute = pathname.startsWith("/api/");
+  const isPublic = isPublicRoute(pathname);
 
   if (!url || !key) {
-    if (isSignIn) return NextResponse.next({ request });
+    if (isPublic) return NextResponse.next({ request });
+    if (isApiRoute) return NextResponse.json({ error: "Aevia is not configured yet." }, { status: 503 });
     const loginUrl = request.nextUrl.clone();
     loginUrl.pathname = "/signin";
+    loginUrl.search = "";
     loginUrl.searchParams.set("configuration", "missing");
     return NextResponse.redirect(loginUrl);
   }
@@ -29,21 +33,24 @@ export async function updateSession(request: NextRequest) {
 
   const { data: claimsData } = await supabase.auth.getClaims();
   const claims = claimsData?.claims;
-  const nextPath = request.nextUrl.searchParams.get("next");
-  const safeNext = nextPath?.startsWith("/") && !nextPath.startsWith("//") ? nextPath : "/today";
-  if (isSignIn && claims) {
+  const safeNext = safeNextPath(request.nextUrl.searchParams.get("next"));
+
+  if (claims && (pathname === "/" || pathname === "/signin" || pathname === "/signup" || pathname === "/forgot-password")) {
     const home = request.nextUrl.clone();
-    home.pathname = safeNext;
+    home.pathname = pathname === "/" ? "/today" : safeNext;
     home.search = "";
     return copyCookies(response, NextResponse.redirect(home));
   }
-  if (!isSignIn && !claims) {
+
+  if (!claims && !isPublic) {
+    if (isApiRoute) return copyCookies(response, NextResponse.json({ error: "Sign in to use Aevia." }, { status: 401 }));
     const loginUrl = request.nextUrl.clone();
     loginUrl.pathname = "/signin";
     loginUrl.search = "";
     loginUrl.searchParams.set("next", `${pathname}${request.nextUrl.search}`);
     return copyCookies(response, NextResponse.redirect(loginUrl));
   }
+
   return response;
 }
 

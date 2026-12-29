@@ -45,23 +45,41 @@ function tokenEncryptionKey() {
   return key;
 }
 
-export function encryptGoogleToken(value: string) {
+// v2 format binds ciphertext to the owning user via GCM AAD, so a token
+// row copied to another account cannot be decrypted there. k1 leaves room
+// for key rotation. v1 (pre-AAD) is still readable for existing rows; the
+// next connect rewrites as v2.
+export function encryptGoogleToken(value: string, userId: string) {
   const iv = randomBytes(12);
-  const cipher = createCipheriv(TOKEN_ALGORITHM, tokenEncryptionKey(), iv);
+  const cipher = createCipheriv(TOKEN_ALGORITHM, tokenEncryptionKey(), iv, { authTagLength: 16 });
+  cipher.setAAD(Buffer.from(userId, "utf8"));
   const ciphertext = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
-  return `v1.${iv.toString("base64url")}.${cipher.getAuthTag().toString("base64url")}.${ciphertext.toString("base64url")}`;
+  return `v2.k1.${iv.toString("base64url")}.${cipher.getAuthTag().toString("base64url")}.${ciphertext.toString("base64url")}`;
 }
 
-export function decryptGoogleToken(value: string) {
-  const [version, encodedIv, encodedTag, encodedCiphertext] = value.split(".");
+export function decryptGoogleToken(value: string, userId: string) {
+  const parts = value.split(".");
+  if (parts[0] === "v2") {
+    const [, , encodedIv, encodedTag, encodedCiphertext] = parts;
+    if (!encodedIv || !encodedTag || !encodedCiphertext) throw new Error("Stored Google Calendar token is invalid.");
+    const decipher = createDecipheriv(TOKEN_ALGORITHM, tokenEncryptionKey(), Buffer.from(encodedIv, "base64url"), { authTagLength: 16 });
+    decipher.setAAD(Buffer.from(userId, "utf8"));
+    decipher.setAuthTag(Buffer.from(encodedTag, "base64url"));
+    return Buffer.concat([decipher.update(Buffer.from(encodedCiphertext, "base64url")), decipher.final()]).toString("utf8");
+  }
+  const [version, encodedIv, encodedTag, encodedCiphertext] = parts;
   if (version !== "v1" || !encodedIv || !encodedTag || !encodedCiphertext) throw new Error("Stored Google Calendar token is invalid.");
   const decipher = createDecipheriv(TOKEN_ALGORITHM, tokenEncryptionKey(), Buffer.from(encodedIv, "base64url"));
   decipher.setAuthTag(Buffer.from(encodedTag, "base64url"));
   return Buffer.concat([decipher.update(Buffer.from(encodedCiphertext, "base64url")), decipher.final()]).toString("utf8");
 }
 
+function oauthStateSecret() {
+  return process.env.OAUTH_STATE_SECRET || process.env.GOOGLE_CLIENT_SECRET;
+}
+
 export function createOAuthState(userId: string, nonce: string) {
-  const secret = process.env.GOOGLE_CLIENT_SECRET;
+  const secret = oauthStateSecret();
   if (!secret) throw new Error("Google OAuth is not configured.");
   const payload = `${userId}.${nonce}.${Date.now()}`;
   const signature = createHmac("sha256", secret).update(payload).digest("base64url");
@@ -69,7 +87,7 @@ export function createOAuthState(userId: string, nonce: string) {
 }
 
 export function verifyOAuthState(value: string, expectedNonce: string, userId: string) {
-  const secret = process.env.GOOGLE_CLIENT_SECRET;
+  const secret = oauthStateSecret();
   if (!secret) return false;
   const [stateUserId, nonce, timestampText, signature] = value.split(".");
   const timestamp = Number(timestampText);
@@ -109,7 +127,7 @@ export async function getGoogleConnection(userId: string) {
 export async function getGoogleAccessToken(connection: GoogleCalendarConnection) {
   const config = googleOAuthConfig();
   if (!config) throw new Error("Google OAuth is not configured.");
-  const refreshToken = decryptGoogleToken(connection.refresh_token_ciphertext);
+  const refreshToken = decryptGoogleToken(connection.refresh_token_ciphertext, connection.user_id);
   const response = await fetch(GOOGLE_TOKEN_URL, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
