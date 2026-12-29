@@ -131,7 +131,7 @@ export default function SignInPage() {
     setBusy(true);
     setFormError("");
     try {
-      const { error } = await createClient().auth.resend({ type: "signup", email: email.trim() });
+      const { error } = await createClient().auth.resend({ type: "signup", email: email.trim(), options: { emailRedirectTo: `${window.location.origin}/auth/confirm?next=/onboarding` } });
       if (error) {
         setFormError(mapAuthError(error, "We couldn’t resend the code. Try again in a moment."));
         return;

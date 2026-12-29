@@ -92,7 +92,7 @@ export default function SignUpPage() {
         email: trimmed,
         password,
         options: {
-          emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(params.next === "/today" ? "/onboarding" : params.next)}`,
+          emailRedirectTo: `${window.location.origin}/auth/confirm?next=${encodeURIComponent(params.next === "/today" ? "/onboarding" : params.next)}`,
           ...(readIntent() ? { data: { first_intent: readIntent() } } : {}),
           ...(captchaToken ? { captchaToken } : {}),
         },
@@ -155,7 +155,7 @@ export default function SignUpPage() {
     setStatus("");
     setFormError("");
     try {
-      const { error } = await createClient().auth.resend({ type: "signup", email: email.trim() });
+      const { error } = await createClient().auth.resend({ type: "signup", email: email.trim(), options: { emailRedirectTo: `${window.location.origin}/auth/confirm?next=/onboarding` } });
       if (error) {
         setFormError(mapAuthError(error, "We couldn’t resend the code. Try again in a moment."));
         return;

@@ -51,7 +51,7 @@ export default function ForgotPasswordPage() {
     // Generic response either way so account existence is not revealed.
     // Supabase verifies the Turnstile token server-side (single-use).
     await createClient().auth.resetPasswordForEmail(email.trim(), {
-      redirectTo: `${window.location.origin}/auth/callback?next=/reset-password`,
+      redirectTo: `${window.location.origin}/auth/confirm?next=/reset-password`,
       ...(token ? { captchaToken: token } : {}),
     });
     setCaptchaReset((n) => n + 1);
