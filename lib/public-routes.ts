@@ -20,7 +20,7 @@ export const PUBLIC_ROUTES = new Set([
 ]);
 
 export function isPublicRoute(pathname: string) {
-  return PUBLIC_ROUTES.has(pathname) || pathname === "/auth/callback" || pathname === "/auth/confirm";
+  return PUBLIC_ROUTES.has(pathname) || pathname.startsWith("/compare/") || pathname === "/auth/callback" || pathname === "/auth/confirm";
 }
 
 export function safeNextPath(value: string | null | undefined, fallback = "/today") {
@@ -34,3 +34,6 @@ export function safeNextPath(value: string | null | undefined, fallback = "/toda
     return fallback;
   }
 }
+
+export const APP_ROUTES = ["/today","/tasks","/calendar","/thoughts","/aevia","/projects","/commitments","/inbox","/focus-world","/settings","/onboarding","/pitch"];
+export function isAppRoute(pathname: string) { return APP_ROUTES.some(r => pathname === r || pathname.startsWith(r + "/")); }

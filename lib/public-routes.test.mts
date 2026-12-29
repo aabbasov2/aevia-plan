@@ -18,3 +18,9 @@ test("only explicit auth routes are public", () => {
   assert.equal(isPublicRoute("/auth/anything-else"), false);
   assert.equal(isPublicRoute("/today"), false);
 });
+import { isAppRoute } from "./public-routes.ts";
+test("compare alternatives public, unknown not app route (true 404)", () => {
+  assert.equal(isPublicRoute("/compare/motion-alternative"), true);
+  assert.equal(isAppRoute("/today"), true);
+  assert.equal(isAppRoute("/no-such-page"), false);
+});

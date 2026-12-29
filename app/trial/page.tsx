@@ -16,7 +16,7 @@ export default function TrialPage() {
     let left = hours * 60; const rows: { day: string; text: string }[] = [];
     for (const day of days) {
       if (left <= 0) break;
-      const lunchStart = Math.max(11.5, shiftEnd - 2); // flexible: after shift pressure, inside 11:30–15:00
+      const lunchStart = Math.min(14.25, Math.max(11.5, shiftEnd - 2)); // flexible: after shift pressure, inside 11:30–15:00
       const start = Math.max(shiftEnd, lunchStart + lunchMins / 60 + 0.25);
       const block = Math.min(90, left); left -= block;
       const fmt = (h: number) => `${String(Math.floor(h)).padStart(2, "0")}:${String(Math.round((h % 1) * 60)).padStart(2, "0")}`;
