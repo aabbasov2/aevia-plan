@@ -24,3 +24,5 @@ test("compare alternatives public, unknown not app route (true 404)", () => {
   assert.equal(isAppRoute("/today"), true);
   assert.equal(isAppRoute("/no-such-page"), false);
 });
+
+test("signup estimate route is public (capped in-route)", () => { assert.equal(isPublicRoute("/api/ai/estimate-task"), true); assert.equal(isPublicRoute("/api/ai/interpret-task"), false); });

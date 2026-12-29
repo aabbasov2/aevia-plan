@@ -3,9 +3,10 @@
 // lib/welcome-email.test.mts; the send itself is fail-soft — it never
 // throws, so a provider outage can never break signup or onboarding.
 
-export const WELCOME_FROM = "Aziz at Aevia <aziz@aeviaplan.com>";
+export const WELCOME_FROM = "Aziz from Aevia <aziz@aeviaplan.com>";
 export const WELCOME_REPLY_TO = "hello@aeviaplan.com";
-export const WELCOME_SUBJECT = "Welcome to Aevia — a quick hello";
+export const WELCOME_SUBJECT = "Welcome to Aevia — I'm Aziz";
+export const WELCOME_PREVIEW = "I built this for my own week. Start with one real week.";
 export const WELCOME_SENT_AT_KEY = "welcome_sent_at";
 
 const RESEND_API_URL = "https://api.resend.com/emails";
@@ -69,19 +70,19 @@ export type WelcomeEmail = {
 /** Warm, concise, personal — a founder note, not a marketing blast. */
 export function buildWelcomeEmail(name?: string | null): WelcomeEmail {
   const firstName = welcomeFirstName(name);
-  const greeting = firstName ? `Hi ${firstName},` : "Hi there,";
+  const greeting = firstName ? `Hi ${firstName},` : "Hi,";
   const paragraphs = [
-    "I'm Aziz, the founder of Aevia. Thanks for joining — genuinely.",
-    "I built Aevia for people juggling work and study, because a plan that ignores your shifts, classes and actual energy isn't a plan, it's a guilt list. Aevia works around your real capacity and replans when the day changes, so you can see what honestly fits.",
-    "One small suggestion: put in your next shift or class and one thing you want to get done, and let Aevia shape today around them. A realistic day beats a perfect one you abandon by noon.",
-    "And if anything feels off, confusing or missing, just reply to this email. It reaches me, I read every reply, and early feedback is exactly how this gets better.",
+    "I'm Aziz. I built Aevia because I work full-time and study at the same time, and every planner I tried lied to me — they showed my classes and my shifts, but never told me the week didn't fit until I was already failing it.",
+    "Aevia does the maths honestly. Add your shifts, classes and deadlines, and it places study where it can actually happen. When a shift moves or a day breaks, it replans instead of guilting you.",
+    "Start with one real week. That's the whole onboarding: aeviaplan.com",
+    "If something breaks or feels wrong, reply to this email. It comes to me, not a support queue.",
   ];
-  const signOff = ["— Aziz", "Aziz Abbasov, Founder & CEO, Aevia"];
+  const signOff = ["— Aziz", "Founder, Aevia Plan · Tallinn", "", "P.S. Students get their first semester free, then €24/semester. We never auto-charge you — if you do nothing, you drop to Free, not into a bill."];
   const text = [greeting, "", ...paragraphs.flatMap((p) => [p, ""]), ...signOff, "", APP_URL].join("\n");
   const html = [
+    `<div style="display:none;max-height:0;overflow:hidden">${escapeHtml(WELCOME_PREVIEW)}</div>`,
     `<p>${escapeHtml(greeting)}</p>`,
     ...paragraphs.map((p) => `<p>${escapeHtml(p)}</p>`),
-    `<p><a href="${APP_URL}">Open Aevia</a></p>`,
     `<p>${signOff.map(escapeHtml).join("<br>")}</p>`,
   ].join("\n");
   return { from: WELCOME_FROM, replyTo: WELCOME_REPLY_TO, subject: WELCOME_SUBJECT, html, text };

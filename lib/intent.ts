@@ -3,6 +3,7 @@
 // bare-string back-compat. Intent text is user content: never analytics.
 export type FirstIntent = {
   v: 1; title: string; durationMinutes?: number; deadline?: string;
+  sessionMinutes?: number; confidence?: number; rationale?: string; estimateSource?: "ai" | "fallback";
   source: "trial" | "signup"; createdAt: number;
 };
 export const INTENT_KEY = "aevia-first-intent";
@@ -16,7 +17,11 @@ export function makeIntent(title: string, source: FirstIntent["source"] = "signu
   if (!clean) return null;
   return { v: 1, title: clean, source, createdAt: now,
     ...(extra.durationMinutes && extra.durationMinutes > 0 ? { durationMinutes: Math.round(extra.durationMinutes) } : {}),
-    ...(extra.deadline ? { deadline: extra.deadline } : {}) };
+    ...(extra.deadline ? { deadline: extra.deadline } : {}),
+    ...(extra.sessionMinutes ? { sessionMinutes: Math.round(extra.sessionMinutes) } : {}),
+    ...(typeof extra.confidence === "number" ? { confidence: extra.confidence } : {}),
+    ...(extra.rationale ? { rationale: extra.rationale.slice(0, 240) } : {}),
+    ...(extra.estimateSource ? { estimateSource: extra.estimateSource } : {}) };
 }
 export function saveIntent(intent: FirstIntent, storage: StorageLike | null = session()): void {
   try { storage?.setItem(INTENT_KEY, JSON.stringify(intent)); } catch { /* private mode */ }
@@ -35,7 +40,11 @@ export function parseIntent(raw: unknown, now = Date.now()): FirstIntent | null 
   return { v: 1, title: o.title.trim().slice(0, 200),
     source: o.source === "trial" ? "trial" : "signup", createdAt: o.createdAt,
     ...(typeof o.durationMinutes === "number" && o.durationMinutes > 0 ? { durationMinutes: Math.round(o.durationMinutes) } : {}),
-    ...(typeof o.deadline === "string" && o.deadline ? { deadline: o.deadline } : {}) };
+    ...(typeof o.deadline === "string" && o.deadline ? { deadline: o.deadline } : {}),
+    ...(typeof o.sessionMinutes === "number" && o.sessionMinutes > 0 ? { sessionMinutes: Math.round(o.sessionMinutes) } : {}),
+    ...(typeof o.confidence === "number" ? { confidence: o.confidence } : {}),
+    ...(typeof o.rationale === "string" && o.rationale ? { rationale: o.rationale.slice(0, 240) } : {}),
+    ...(o.estimateSource === "ai" || o.estimateSource === "fallback" ? { estimateSource: o.estimateSource } : {}) };
 }
 export function readIntent(now = Date.now(), storage: StorageLike | null = session()): FirstIntent | null {
   let raw: string | null = null;

@@ -36,3 +36,45 @@ test("sleep guardrail clamps window; preview blocks are deterministic", () => {
   const b = buildPlan([task(180)], [], prefs, monday, planningWeekStart(monday));
   assert.deepEqual(a.blocks.map((x) => [x.start, x.durationMinutes]), b.blocks.map((x) => [x.start, x.durationMinutes]));
 });
+
+import { buildFirstPlanAlternatives } from "./planner.ts";
+test("screenshot case: 5h essay due Fri 17:00 spreads Mon-Fri, never stacks Monday", () => {
+  const friday = new Date(2027, 0, 8, 17, 0).toISOString();
+  const wide = { ...prefs, workStartMinutes: 480, workEndMinutes: 1200 };
+  const alts = buildFirstPlanAlternatives(task(300, friday), [], wide, monday);
+  const balanced = alts.find((a) => a.id === "balanced")!;
+  assert.equal(balanced.scheduledMinutes, 300);
+  assert.equal(balanced.daysUsed, 5);
+  const perDay = new Map<string, number>();
+  for (const b of balanced.blocks) {
+    const d = new Date(b.start); const key = d.toDateString();
+    perDay.set(key, (perDay.get(key) ?? 0) + b.durationMinutes);
+    assert.ok(b.durationMinutes >= 45 && b.durationMinutes <= 75);
+    assert.ok(d.getTime() + b.durationMinutes * 60000 <= new Date(friday).getTime());
+  }
+  assert.deepEqual([...perDay.values()], [60, 60, 60, 60, 60]);
+  const light = alts.find((a) => a.id === "light")!;
+  assert.equal(light.scheduledMinutes, 225); assert.equal(light.unscheduledMinutes, 75);
+  const safe = alts.find((a) => a.id === "deadline")!;
+  assert.equal(safe.scheduledMinutes, 300);
+  assert.ok(new Date(safe.finishAt!).getDay() <= 4, "finishes by Thursday, Friday is buffer");
+});
+test("first plan respects fixed events, lunch, and breaks", () => {
+  const friday = new Date(2027, 0, 8, 17, 0).toISOString();
+  const wide = { ...prefs, workStartMinutes: 480, workEndMinutes: 1200 };
+  const shift = { id: "s1", title: "Shift", start: new Date(2027, 0, 4, 8, 0).toISOString(), durationMinutes: 480, kind: "meeting" as const };
+  const [balanced] = buildFirstPlanAlternatives(task(600, friday), [shift], wide, monday);
+  for (const b of balanced.blocks) {
+    const s = new Date(b.start); const e = new Date(s.getTime() + b.durationMinutes * 60000);
+    assert.ok(!(s < new Date(2027, 0, 4, 16, 0) && e > new Date(2027, 0, 4, 8, 0)), "overlaps shift");
+    const lunchStart = new Date(s); lunchStart.setHours(14, 15, 0, 0);
+    const lunchEnd = new Date(s); lunchEnd.setHours(15, 0, 0, 0);
+    assert.ok(!(s < lunchEnd && e > lunchStart), "overlaps reserved lunch");
+  }
+  const sorted = [...balanced.blocks].sort((a, b) => a.start.localeCompare(b.start));
+  for (let i = 1; i < sorted.length; i += 1) {
+    const prevEnd = new Date(sorted[i - 1].start).getTime() + sorted[i - 1].durationMinutes * 60000;
+    if (new Date(sorted[i].start).toDateString() === new Date(sorted[i - 1].start).toDateString())
+      assert.ok(new Date(sorted[i].start).getTime() - prevEnd >= 20 * 60000, "break under 20m");
+  }
+});

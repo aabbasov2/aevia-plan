@@ -20,7 +20,7 @@ export const PUBLIC_ROUTES = new Set([
 ]);
 
 export function isPublicRoute(pathname: string) {
-  return PUBLIC_ROUTES.has(pathname) || pathname.startsWith("/compare/") || pathname === "/auth/callback" || pathname === "/auth/confirm";
+  return PUBLIC_ROUTES.has(pathname) || pathname.startsWith("/compare/") || pathname === "/auth/callback" || pathname === "/auth/confirm" || pathname === "/api/ai/estimate-task";
 }
 
 export function safeNextPath(value: string | null | undefined, fallback = "/today") {

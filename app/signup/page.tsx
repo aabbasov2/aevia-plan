@@ -37,7 +37,9 @@ import { makeIntent, readIntent, saveIntent } from "@/lib/intent";
 export default function SignUpPage() {
   const router = useRouter();
   const params = useAuthParams();
-  const [step, setStep] = useState<"intent" | "form" | "code">("intent");
+  const [step, setStep] = useState<"intent" | "estimate" | "form" | "code">("intent");
+  const [estimate, setEstimate] = useState<{ durationMinutes: number; sessionMinutes: number; sessions: number; deadline?: string; confidence: number; rationale: string; source: "ai" | "fallback" } | null>(null);
+  const [estimating, setEstimating] = useState(false);
   const [intent, setIntent] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -57,6 +59,16 @@ export default function SignUpPage() {
   const [captchaReset, setCaptchaReset] = useState(0);
   const cooldown = useCooldown(45);
   const headingRef = useHeadingFocus(step);
+  async function estimateIntent(value: string) {
+    setEstimating(true);
+    try {
+      const r = await fetch("/api/ai/estimate-task", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: value, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }) });
+      const data = await r.json();
+      if (data && typeof data.durationMinutes === "number") { setEstimate(data); setEstimating(false); setStep("estimate"); return; }
+    } catch { /* fallback below */ }
+    const carried = makeIntent(value, "signup"); if (carried) saveIntent(carried); setStep("form");
+    setEstimating(false);
+  }
 
   useEffect(() => {
     if (params.email) setEmail((current) => current || params.email);
@@ -210,18 +222,38 @@ export default function SignUpPage() {
     );
   }
 
+  if (step === "estimate" && estimate) {
+    const hours = Math.round(estimate.durationMinutes / 6) / 10;
+    const save = () => { const carried = makeIntent(intent, "signup", { durationMinutes: estimate.durationMinutes, deadline: estimate.deadline, sessionMinutes: estimate.sessionMinutes, confidence: estimate.confidence, rationale: estimate.rationale, estimateSource: estimate.source }); if (carried) saveIntent(carried); setStep("form"); };
+    return (
+      <AuthShell intent={intent} hideThemeToggle success={success}>
+        <AuthStep stepKey="estimate">
+          <AuthHeading headingRef={headingRef} title="Here’s my estimate" subcopy="You didn’t give a length, so Aevia estimated it. Change anything that’s wrong." />
+          <form className="mt-8 flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); save(); }}>
+            <p className="text-[15px] leading-6">“{intent}” looks like <b>{hours}h</b> in <b>{estimate.sessions} session{estimate.sessions === 1 ? "" : "s"}</b> of about {estimate.sessionMinutes} minutes{estimate.deadline ? <>, due <b>{new Date(estimate.deadline).toLocaleString([], { weekday: "long", hour: "2-digit", minute: "2-digit" })}</b></> : ""}.</p>
+            <p className="text-[13px] leading-5 text-fg-muted">{estimate.source === "ai" ? "AI estimate" : "Estimate"} · confidence {Math.round(estimate.confidence * 100)}% — {estimate.rationale}</p>
+            <label className="text-[13px]">Hours it will take<input type="number" min="0.25" max="40" step="0.25" value={hours} onChange={(e) => { const mins = Math.max(15, Math.round(Number(e.target.value) * 60)); setEstimate({ ...estimate, durationMinutes: mins, sessions: Math.max(1, Math.ceil(mins / estimate.sessionMinutes)) }); }} className={`${inputClass} mt-1.5`} /></label>
+            <label className="text-[13px]">Deadline (optional)<input type="datetime-local" value={estimate.deadline ? new Date(new Date(estimate.deadline).getTime() - new Date(estimate.deadline).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : ""} onChange={(e) => setEstimate({ ...estimate, deadline: e.target.value ? new Date(e.target.value).toISOString() : undefined })} className={`${inputClass} mt-1.5`} /></label>
+            <PrimaryButton busy={false} busyLabel="…" className="mt-2">Looks right — create account</PrimaryButton>
+            <button type="button" onClick={() => setStep("intent")} className={`${linkClass} text-[14px]`}>Change the task</button>
+          </form>
+        </AuthStep>
+      </AuthShell>
+    );
+  }
+
   if (step === "intent") {
     return (
       <AuthShell intent={intent} hideThemeToggle success={success}>
         <AuthStep stepKey="intent">
           <AuthHeading headingRef={headingRef} title="What’s been waiting for time?" subcopy="Built for working students. Your first plan takes two minutes." />
-          <form className="mt-8 flex flex-col gap-4" onSubmit={(event) => { event.preventDefault(); const value = intent.trim().slice(0, 200); setIntent(value); const carried = makeIntent(value, "signup"); if (carried) saveIntent(carried); setStep("form"); }} noValidate>
+          <form className="mt-8 flex flex-col gap-4" onSubmit={(event) => { event.preventDefault(); const value = intent.trim().slice(0, 200); setIntent(value); if (value) void estimateIntent(value); else setStep("form"); }} noValidate>
             <div>
               <label htmlFor="signup-intent" className="mb-1.5 block text-[12px] font-medium leading-4 tracking-[0.01em]">One thing you need time for</label>
               <input id="signup-intent" className={inputClass} value={intent} maxLength={200} onChange={(event) => setIntent(event.target.value.slice(0, 200))} placeholder="Finish my essay by Friday" autoComplete="off" />
               <p className="mt-1.5 text-[12px] leading-[18px] text-fg-muted">We’ll keep your words for your first plan. Nothing is scheduled yet.</p>
             </div>
-            <PrimaryButton busy={false} busyLabel="Making time…" className="mt-2">Make time for it</PrimaryButton>
+            <PrimaryButton busy={estimating} busyLabel="Estimating…" className="mt-2">Make time for it</PrimaryButton>
           </form>
           <button type="button" onClick={() => setStep("form")} className={`${linkClass} mt-5 text-[14px]`}>Just create my account</button>
           <p className="mt-6 text-[14px] text-fg-muted">Already have an account? <Link href={authHref("/signin", email, params.next)} className={linkClass}>Sign in</Link></p>

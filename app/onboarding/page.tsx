@@ -5,7 +5,7 @@ import { useStore } from "@/lib/store";
 import { parseIcsCalendar } from "@/lib/ics-import";
 import { AeviaWordmark } from "@/components/brand/AeviaWordmark";
 import { clearIntent, parseIntent, readIntent } from "@/lib/intent";
-import { buildPlan, planningWeekStart } from "@/lib/planner";
+import { buildFirstPlanAlternatives, type FirstPlanStrategy } from "@/lib/planner";
 import { createClient } from "@/lib/supabase/client";
 import { track } from "@/lib/analytics";
 import { outcomeMessage, showToast } from "@/components/ui/Toast";
@@ -35,6 +35,11 @@ export default function OnboardingPage() {
   const [task, setTask] = useState("");
   const [hours, setHours] = useState(5);
   const [deadline, setDeadline] = useState("");
+  const [deadlineTime, setDeadlineTime] = useState("17:00");
+  const [strategy, setStrategy] = useState<FirstPlanStrategy>("balanced");
+  const [estimateNote, setEstimateNote] = useState("");
+  const [sessionMinutes, setSessionMinutes] = useState(60);
+  const [estimating, setEstimating] = useState(false);
   const [start, setStart] = useState("09:00");
   const [end, setEnd] = useState("20:00");
   const [lunchEnabled, setLunchEnabled] = useState(true);
@@ -58,6 +63,9 @@ export default function OnboardingPage() {
   const windowValid = mins(end) > mins(start);
 
   useEffect(() => {
+    // Founder welcome: fire on first onboarding arrival (account creation /
+    // first sign-in), not only the final trial click. Once-only server-side.
+    void fetch("/api/welcome", { method: "POST", keepalive: true }).catch(() => {});
     let cancelled = false;
     (async () => {
       // Intent: sessionStorage first, then email-signup metadata (cross-device).
@@ -71,14 +79,16 @@ export default function OnboardingPage() {
       if (cancelled) return;
       if (intent) {
         setTask(intent.title);
-        if (intent.durationMinutes) setHours(Math.max(1, Math.round(intent.durationMinutes / 60)));
-        if (intent.deadline) setDeadline(intent.deadline.slice(0, 10));
+        if (intent.durationMinutes) setHours(Math.max(0.25, Math.round(intent.durationMinutes / 15) / 4));
+        if (intent.sessionMinutes) setSessionMinutes(intent.sessionMinutes);
+        if (intent.rationale) setEstimateNote(`${intent.estimateSource === "ai" ? "AI estimate" : "Estimate"}${typeof intent.confidence === "number" ? ` · confidence ${Math.round(intent.confidence * 100)}%` : ""} — ${intent.rationale} Edit hours/deadline if it is wrong.`);
+        if (intent.deadline) { setDeadline(intent.deadline.slice(0, 10)); const t = intent.deadline.slice(11, 16); if (/^\d{2}:\d{2}$/.test(t)) setDeadlineTime(t); }
         track("intent_carried", { source: intent.source, has_deadline: Boolean(intent.deadline) });
       }
       try {
         const r = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null");
         if (r && Date.now() - (r.savedAt ?? 0) <= DRAFT_TTL_MS) {
-          setStep(r.step || 0); setHours(r.hours || 5); setDeadline(r.deadline || "");
+          setStep(r.step || 0); setHours(r.hours || 5); setDeadline(r.deadline || ""); setDeadlineTime(r.deadlineTime || "17:00"); if (["balanced","light","deadline"].includes(r.strategy)) setStrategy(r.strategy);
           setStart(r.start || "09:00"); setEnd(r.end || "20:00"); setPlan(r.plan || "student");
           if (r.task && !intent) setTask(r.task);
           if (typeof r.lunchEnabled === "boolean") setLunchEnabled(r.lunchEnabled);
@@ -90,8 +100,8 @@ export default function OnboardingPage() {
     return () => { cancelled = true; };
   }, []);
   useEffect(() => {
-    try { localStorage.setItem(DRAFT_KEY, JSON.stringify({ step, task, hours, deadline, start, end, plan, lunchEnabled, sleepStart, sleepEnd, weekIntent, savedAt: Date.now() })); } catch { /* ignore */ }
-  }, [step, task, hours, deadline, start, end, plan, lunchEnabled, sleepStart, sleepEnd, weekIntent]);
+    try { localStorage.setItem(DRAFT_KEY, JSON.stringify({ step, task, hours, deadline, deadlineTime, strategy, start, end, plan, lunchEnabled, sleepStart, sleepEnd, weekIntent, savedAt: Date.now() })); } catch { /* ignore */ }
+  }, [step, task, hours, deadline, deadlineTime, strategy, start, end, plan, lunchEnabled, sleepStart, sleepEnd, weekIntent]);
 
   async function clearCarriedIntent() {
     clearIntent();
@@ -114,23 +124,36 @@ export default function OnboardingPage() {
       sleepEndMinutes: sleepEnd ? mins(sleepEnd) : undefined,
       capacitySetAt: capacitySet ? new Date().toISOString() : prefs.capacitySetAt };
   }
-  // Preview = applied: blocks computed once here are exactly what Apply persists.
-  const preview = useMemo(() => {
+  // Preview = applied: the selected alternative's blocks are exactly what Apply persists.
+  const alternatives = useMemo(() => {
     if (step !== 1) return null;
     const tempTask: Task = { id: "first-plan-preview", title: task.trim() || "My first task",
-      durationMinutes: Math.max(30, hours * 60), focusBlockMinutes: 60, splitPreference: true,
-      deadline: deadline ? new Date(`${deadline}T23:59:59`).toISOString() : undefined,
+      durationMinutes: Math.max(15, Math.round(hours * 60)), focusBlockMinutes: sessionMinutes, splitPreference: true,
+      deadline: deadline ? new Date(`${deadline}T${deadlineTime || "17:00"}:00`).toISOString() : undefined,
       recurrence: { kind: "none" }, project: "university" };
-    const result = buildPlan([tempTask], events, candidatePrefs(true), new Date(), planningWeekStart(new Date()));
-    const scheduled = result.blocks.reduce((s, b) => s + b.durationMinutes, 0);
-    return { blocks: result.blocks, scheduled, unscheduled: Math.max(0, tempTask.durationMinutes - scheduled) };
+    return buildFirstPlanAlternatives(tempTask, events, candidatePrefs(true), new Date());
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, task, hours, deadline, start, end, lunchEnabled, sleepStart, sleepEnd, events]);
+  }, [step, task, hours, deadline, deadlineTime, start, end, lunchEnabled, sleepStart, sleepEnd, events]);
+  const preview = alternatives?.find((a) => a.id === strategy) ?? null;
   useEffect(() => {
-    if (step === 1 && preview) track("first_plan_previewed", { blocks: preview.blocks.length, still_needs_time: preview.unscheduled > 0 });
+    if (step === 1 && preview) track("first_plan_previewed", { blocks: preview.blocks.length, still_needs_time: preview.unscheduledMinutes > 0 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step]);
 
+  async function estimateTask() {
+    if (!task.trim() || estimating) return; setEstimating(true);
+    try {
+      const r = await fetch("/api/ai/estimate-task", { method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": `estimate-${Date.now()}` }, body: JSON.stringify({ text: task.trim(), timeZone: tz }) });
+      const d = await r.json();
+      if (d && typeof d.durationMinutes === "number") {
+        setHours(Math.max(0.25, Math.round(d.durationMinutes / 15) / 4));
+        if (d.sessionMinutes) setSessionMinutes(d.sessionMinutes);
+        if (d.deadline) { setDeadline(d.deadline.slice(0, 10)); setDeadlineTime(new Date(d.deadline).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })); }
+        setEstimateNote(`${d.source === "ai" ? "AI estimate" : "Estimate"} · confidence ${Math.round((d.confidence ?? 0) * 100)}% — ${d.rationale} Edit hours/deadline if it is wrong.`);
+      }
+    } catch { setEstimateNote("Estimate unavailable — set the hours yourself."); }
+    setEstimating(false);
+  }
   function applyPlan(skippedCapacity: boolean) {
     if (appliedRef.current) return; // double-Apply guard
     if (!windowValid) { setMsg("Your day window must end after it starts."); return; }
@@ -140,12 +163,12 @@ export default function OnboardingPage() {
     track("capacity_set", { skipped: skippedCapacity, lunch_enabled: lunchEnabled });
     // Recompute only on the skip path (no preview shown); Apply persists preview blocks verbatim.
     const tempTask: Task = { id: "first-plan-preview", title: task.trim() || "My first task",
-      durationMinutes: Math.max(30, hours * 60), focusBlockMinutes: 60, splitPreference: true,
-      deadline: deadline ? new Date(`${deadline}T23:59:59`).toISOString() : undefined,
+      durationMinutes: Math.max(15, Math.round(hours * 60)), focusBlockMinutes: sessionMinutes, splitPreference: true,
+      deadline: deadline ? new Date(`${deadline}T${deadlineTime || "17:00"}:00`).toISOString() : undefined,
       recurrence: { kind: "none" }, project: "university" };
     const blocks = !skippedCapacity && preview ? preview.blocks
-      : buildPlan([tempTask], useStore.getState().events, capacity, new Date(), planningWeekStart(new Date())).blocks;
-    const id = createTask({ title: tempTask.title, durationMinutes: tempTask.durationMinutes, focusBlockMinutes: 60,
+      : buildFirstPlanAlternatives(tempTask, useStore.getState().events, capacity, new Date())[0].blocks;
+    const id = createTask({ title: tempTask.title, durationMinutes: tempTask.durationMinutes, focusBlockMinutes: sessionMinutes,
       splitPreference: true, deadline: tempTask.deadline, recurrence: { kind: "none" }, project: "university" },
       { autoSchedule: false });
     const eventIds = addEvents(blocks.map((b) => ({ title: tempTask.title, start: b.start, durationMinutes: b.durationMinutes,
@@ -190,8 +213,9 @@ export default function OnboardingPage() {
       <div className="mx-auto max-w-3xl">
       <h2 className="mt-12 text-[28px] font-light">Your week, honestly.</h2><p className="mt-2 text-fg-muted">Defaults follow your pick in {tz} — change only what is wrong.</p>
       <label className="mt-6 block text-sm">What needs time?<input className="mt-2 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] p-3" value={task} onChange={(e) => setTask(e.target.value)} placeholder="Finish my history essay" /></label>
-      <div className="mt-4 grid gap-4 sm:grid-cols-3"><label>Hours<input type="number" min="1" max="40" className="mt-2 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] p-3" value={hours} onChange={(e) => setHours(Number(e.target.value))} /></label>
-      <label>Deadline (optional)<input type="date" className="mt-2 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] p-3" value={deadline} onChange={(e) => setDeadline(e.target.value)} /></label>
+      <div className="mt-2 flex flex-wrap items-center gap-3"><button type="button" className="btn" disabled={!task.trim() || estimating} onClick={estimateTask}>{estimating ? "Estimating…" : "Estimate length with AI"}</button>{estimateNote && <p role="status" className="max-w-[52ch] text-sm text-fg-muted">{estimateNote}</p>}</div>
+      <div className="mt-4 grid gap-4 sm:grid-cols-3"><label>Hours<input type="number" min="0.25" max="40" step="0.25" className="mt-2 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] p-3" value={hours} onChange={(e) => setHours(Number(e.target.value))} /></label>
+      <label>Deadline (optional)<span className="mt-2 flex gap-2"><input type="date" aria-label="Deadline date" className="mt-2 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] p-3" value={deadline} onChange={(e) => setDeadline(e.target.value)} /><input type="time" aria-label="Deadline time" value={deadlineTime} onChange={(e) => setDeadlineTime(e.target.value)} className="w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] p-3" /></span></label>
       <label>Day window<span className="mt-2 flex gap-2"><input type="time" aria-label="Day starts" value={start} onChange={(e) => setStart(e.target.value)} className="w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] p-3" /><input type="time" aria-label="Day ends" value={end} onChange={(e) => setEnd(e.target.value)} className="w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] p-3" /></span></label></div>
       {!windowValid && <p role="alert" className="mt-3 text-sm text-[#efa2ab]">Your day window must end after it starts.</p>}
       <div className="mt-4 grid gap-4 sm:grid-cols-3">
@@ -208,17 +232,25 @@ export default function OnboardingPage() {
       <button className="btn btn-gold mt-8" disabled={!windowValid} onClick={() => { setFirstPlan({ step: 1 }); setStep(1); }}>Preview my {weekIntent === "work-study" ? "work-and-study" : weekIntent === "study-first" ? "study-first" : "life-full"} plan</button>{" "}
       <button className="btn mt-8" onClick={() => applyPlan(true)}>Skip — use defaults</button>{" "}
       <button className="btn mt-8" onClick={dismiss}>Not now</button></div></section>}
-    {step === 1 && <section className="mx-auto mt-8 max-w-3xl"><h1 className="text-[32px] font-light">Balanced first plan</h1>
-      <p className="mt-3 text-fg-muted">Aevia will split “{task || "My first task"}” into sessions inside {start}–{end}, around fixed events{lunchEnabled ? " and lunch" : ""}. Nothing applies until you tap — and what you see here is exactly what applies.</p>
+    {step === 1 && <section className="mx-auto mt-8 max-w-3xl"><h1 className="text-[32px] font-light">Your first plan</h1>
+      <p className="mt-3 text-fg-muted">“{task || "My first task"}” — estimated <b className="text-fg">{hours}h total</b>{deadline ? `, due ${new Date(`${deadline}T${deadlineTime}:00`).toLocaleString([], { weekday: "long", hour: "2-digit", minute: "2-digit" })}` : ""}. Sessions sit inside {start}–{end}, around fixed events{lunchEnabled ? " and lunch" : ""}, with real breaks. Nothing applies until you tap — what you see is exactly what applies.</p>
+      <div className="mt-6 grid gap-3 sm:grid-cols-3" role="radiogroup" aria-label="Plan style">
+        {alternatives?.map((a) => <button key={a.id} role="radio" aria-checked={strategy === a.id} onClick={() => setStrategy(a.id)} className={`rounded-2xl border p-4 text-left ${strategy === a.id ? "border-[var(--gold)] bg-[var(--gold-soft)]" : "border-[var(--border)]"}`}>
+          <b>{a.label}</b>
+          <p className="mt-1 text-sm text-gold">{Math.round(a.scheduledMinutes / 6) / 10}h scheduled · {a.blocks.length} session{a.blocks.length === 1 ? "" : "s"} · {a.daysUsed} day{a.daysUsed === 1 ? "" : "s"}</p>
+          <p className="mt-1 text-sm text-fg-muted">{a.note}</p>
+          {a.unscheduledMinutes > 0 && <p className="mt-1 text-sm text-[#efa2ab]">{a.unscheduledMinutes}m does not fit this way.</p>}
+        </button>)}
+      </div>
       {preview && preview.blocks.length > 0
-        ? <ul className="mt-5 space-y-2">{preview.blocks.map((b, i) => <li key={i} className="rounded-xl bg-[var(--surface)] p-3 text-sm">{new Date(b.start).toLocaleString([], { weekday: "long", hour: "2-digit", minute: "2-digit" })} · {b.durationMinutes} minutes</li>)}</ul>
-        : <p role="status" className="mt-5 rounded-xl bg-[var(--surface)] p-4 text-sm">No slot fits this week yet. Apply anyway to save it visibly unscheduled, or adjust your hours.</p>}
-      {preview && preview.unscheduled > 0 && preview.blocks.length > 0 && <p className="mt-3 text-sm text-gold">{preview.unscheduled} minutes still needs time after this week.</p>}
-      <button className="btn btn-gold mt-8" onClick={() => applyPlan(false)}>Apply this plan</button>{" "}
+        ? <ul className="mt-5 space-y-2">{preview.blocks.map((b, i) => { const s0 = new Date(b.start); const e0 = new Date(s0.getTime() + b.durationMinutes * 60000); return <li key={i} className="flex flex-wrap justify-between gap-2 rounded-xl bg-[var(--surface)] p-3 text-sm"><span>{s0.toLocaleString([], { weekday: "long", day: "numeric", month: "short" })}</span><span className="text-fg-muted">{s0.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}–{e0.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · {b.durationMinutes} minutes</span></li>; })}</ul>
+        : <p role="status" className="mt-5 rounded-xl bg-[var(--surface)] p-4 text-sm">No slot fits yet. Apply anyway to save it visibly unscheduled, or adjust your hours.</p>}
+      {preview && preview.unscheduledMinutes > 0 && preview.blocks.length > 0 && <p className="mt-3 text-sm text-gold">{preview.unscheduledMinutes} minutes still needs time — it stays on the task, visible in Calendar, not hidden.</p>}
+      <button className="btn btn-gold mt-8" onClick={() => applyPlan(false)}>Apply {preview?.label.toLowerCase()} plan</button>{" "}
       <button className="btn mt-8" onClick={() => setStep(0)}>Adjust</button></section>}
     {step === 2 && <section className="mx-auto mt-8 max-w-3xl"><h1 className="text-[32px] font-light">Start your trial</h1><p className="mt-3 text-fg-muted">Students: first semester free, then €24/semester, never auto-charged. Plus: €84/year. Free stays free. No card now.</p><p role="status" className="mt-3 rounded-xl bg-[var(--surface)] p-4 text-sm">{placed}</p>
       <div className="mt-6 grid gap-3 sm:grid-cols-3">{plans.map((p) => <button key={p.id} aria-pressed={plan === p.id} onClick={() => setPlan(p.id)} className={`rounded-2xl border p-5 text-left ${plan === p.id ? "border-[var(--gold)]" : "border-[var(--border)]"}`}><b>{p.name}</b><p className="mt-2 text-gold">{p.price}</p><p className="mt-2 text-sm text-fg-muted">{p.note}</p></button>)}</div>
       <p className="mt-4 text-sm text-fg-muted">No card now. Student verification happens after signup; if it fails you stay Free.</p>
-      <button className="btn btn-gold mt-8" onClick={() => { complete(plan); void fetch("/api/welcome",{method:"POST"}).catch(()=>{}); try { localStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ } router.replace("/today"); }}>{plan === "free" ? "Continue free" : `Start ${plans.find((p) => p.id === plan)?.name} trial`}</button></section>}
+      <button className="btn btn-gold mt-8" onClick={() => { complete(plan); void fetch("/api/welcome",{method:"POST",keepalive:true}).catch(()=>{}); try { localStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ } router.replace("/today"); }}>{plan === "free" ? "Continue free" : `Start ${plans.find((p) => p.id === plan)?.name} trial`}</button></section>}
   </main>;
 }

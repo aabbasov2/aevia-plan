@@ -13,26 +13,27 @@ import {
 
 test("content: from Aziz, reply-to hello@, personal sign-off in html and text", () => {
   const email = buildWelcomeEmail("Maria Silva");
-  assert.equal(email.from, "Aziz at Aevia <aziz@aeviaplan.com>");
+  assert.equal(email.from, "Aziz from Aevia <aziz@aeviaplan.com>");
   assert.equal(email.from, WELCOME_FROM);
   assert.equal(email.replyTo, "hello@aeviaplan.com");
   assert.equal(email.replyTo, WELCOME_REPLY_TO);
-  assert.match(email.subject, /Welcome to Aevia/);
+  assert.equal(email.subject, "Welcome to Aevia — I'm Aziz");
   for (const body of [email.html, email.text]) {
     assert.match(body, /Hi Maria,/);
     assert.doesNotMatch(body, /Silva/);
-    assert.match(body, /I'm Aziz, the founder of Aevia/);
+    assert.match(body, /I'm Aziz\. I built Aevia because I work full-time/);
     assert.match(body, /reply to this email/);
-    assert.match(body, /Aziz Abbasov, Founder &(amp;)? CEO, Aevia/);
-    assert.match(body, /https:\/\/aeviaplan\.com\/today/);
+    assert.match(body, /Founder, Aevia Plan · Tallinn/);
+    assert.match(body, /never auto-charge/);
+    assert.match(body, /aeviaplan\.com/);
   }
 });
 
 test("content: no name falls back to a neutral greeting, never email-derived", () => {
   for (const name of [undefined, null, "", "   "]) {
     const email = buildWelcomeEmail(name);
-    assert.match(email.text, /^Hi there,/);
-    assert.match(email.html, /<p>Hi there,<\/p>/);
+    assert.match(email.text, /^Hi,/);
+    assert.match(email.html, /<p>Hi,<\/p>/);
   }
 });
 
@@ -98,7 +99,7 @@ test("send: posts to Resend with auth, idempotency key and exact envelope", asyn
   assert.equal(headers.Authorization, "Bearer re_test");
   assert.equal(headers["Idempotency-Key"], "aevia-welcome-user-1");
   const body = JSON.parse(String(seenInit?.body));
-  assert.equal(body.from, "Aziz at Aevia <aziz@aeviaplan.com>");
+  assert.equal(body.from, "Aziz from Aevia <aziz@aeviaplan.com>");
   assert.deepEqual(body.to, ["maria@example.com"]);
   assert.equal(body.reply_to, "hello@aeviaplan.com");
   assert.match(body.text, /Hi Maria,/);
