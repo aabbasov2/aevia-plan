@@ -7,6 +7,7 @@ import { useTheme } from "next-themes";
 import { motion, useReducedMotion } from "motion/react";
 import { createClient } from "@/lib/supabase/client";
 import { safeNextPath } from "@/lib/public-routes";
+import { normalizeOtpCode, otpSlotCount, OTP_MAX_LENGTH } from "@/lib/otp-code";
 import { IconSwap, MorphText } from "@/components/ui/transitions";
 
 export const authConfigured = Boolean(
@@ -551,21 +552,22 @@ export function CodeField({
   state?: CodeState;
   attempts?: number;
 }) {
-  const digits = Array.from({ length: 6 }, (_, i) => value[i] ?? "");
+  const slotCount = otpSlotCount(value);
+  const digits = Array.from({ length: slotCount }, (_, i) => value[i] ?? "");
   const status =
     state === "checking" ? "Checking code" : state === "correct" ? "Code confirmed" : state === "wrong" ? "That code did not match" : "";
   return (
     <div>
       <label htmlFor={id} className={labelClass}>
-        6-digit code
+        Email code
       </label>
-      <div className="otp" data-state={state} data-filled={value.length}>
+      <div className="otp" data-state={state} data-filled={value.length} data-slots={slotCount} style={{ ["--otp-center" as string]: (slotCount - 1) / 2 }}>
         <div className="otp-slots" aria-hidden="true">
           {digits.map((digit, i) => (
-            <span key={i} className="otp-slot" data-active={i === Math.min(value.length, 5) && state === "idle"} style={{ ["--i" as string]: i }}>
+            <span key={i} className="otp-slot" data-active={i === Math.min(value.length, slotCount - 1) && state === "idle"} style={{ ["--i" as string]: i }}>
               <span className="otp-digit">{digit}</span>
             </span>
-          )).flatMap((slot, i) => (i === 2 ? [slot, <span key="dash" className="otp-dash" aria-hidden="true" />] : [slot]))}
+          )).flatMap((slot, i) => (i === slotCount / 2 - 1 ? [slot, <span key="dash" className="otp-dash" aria-hidden="true" />] : [slot]))}
         </div>
         <span className="otp-seam" aria-hidden="true"><span className="otp-bang">!</span></span>
         <svg className="otp-check" viewBox="0 0 96 72" aria-hidden="true">
@@ -586,12 +588,12 @@ export function CodeField({
           autoComplete="one-time-code"
           inputMode="numeric"
           pattern="[0-9]*"
-          maxLength={6}
-          aria-label="6-digit code"
+          maxLength={OTP_MAX_LENGTH}
+          aria-label="Email code"
           aria-invalid={Boolean(error) || state === "wrong"}
           aria-describedby={[error ? `${id}-error` : "", attempts > 0 ? `${id}-attempts` : ""].filter(Boolean).join(" ") || undefined}
           value={value}
-          onChange={(event) => onChange(event.target.value.replace(/\D/g, "").slice(0, 6))}
+          onChange={(event) => onChange(normalizeOtpCode(event.target.value))}
         />
       </div>
       <p className="sr-only" role="status" aria-live="polite">{status}</p>

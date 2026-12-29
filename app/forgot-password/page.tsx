@@ -23,6 +23,7 @@ import {
   useHeadingFocus,
 } from "@/components/auth/AuthShell";
 import { createClient } from "@/lib/supabase/client";
+import { isValidOtpCode } from "@/lib/otp-code";
 import { Turnstile, captchaConfigured } from "@/components/auth/Turnstile";
 
 export default function ForgotPasswordPage() {
@@ -100,11 +101,11 @@ export default function ForgotPasswordPage() {
   async function submitReset(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
-    setCodeError(code.length === 6 ? "" : "Enter the 6-digit code from your email.");
+    setCodeError(isValidOtpCode(code) ? "" : "Enter the email code from your email.");
     setPasswordError(
       password.length >= 12 ? "" : `Add ${12 - password.length} more character${12 - password.length === 1 ? "" : "s"}.`,
     );
-    if (code.length !== 6 || password.length < 12) return;
+    if (!isValidOtpCode(code) || password.length < 12) return;
     setBusy(true);
     setFormError("");
     try {
@@ -139,7 +140,7 @@ export default function ForgotPasswordPage() {
         <AuthHeading
           headingRef={headingRef}
           title="Choose a new password"
-          subcopy={`If an Aevia account exists for ${email.trim()}, we’ve sent a 6-digit code.`}
+          subcopy={`If an Aevia account exists for ${email.trim()}, we’ve sent a email code.`}
         />
         <form className="mt-8 flex flex-col gap-4" onSubmit={submitReset} aria-busy={busy} noValidate>
           <CodeField id="forgot-code" value={code} onChange={setCode} error={codeError} />
@@ -182,7 +183,7 @@ export default function ForgotPasswordPage() {
       <AuthHeading
         headingRef={headingRef}
         title="Reset your password"
-        subcopy="Enter your account email and we’ll send you a 6-digit code."
+        subcopy="Enter your account email and we’ll send you a email code."
       />
       <div className="mt-8">
         {authConfigured ? (

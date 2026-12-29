@@ -27,7 +27,7 @@ async function alreadySignedIn() {
 export async function GET(request: NextRequest) {
   const link = parseAuthLink(request.nextUrl.searchParams);
   // A confirmation link is one-time. If the account is already confirmed and
-  // signed in (e.g. via Google or the 6-digit code), the token will read as
+  // signed in (e.g. via Google or the email code), the token will read as
   // invalid/expired — that is success, not an error. Send them onward.
   if (link.kind !== "invalid" && (await alreadySignedIn())) {
     return success(request, link.next);

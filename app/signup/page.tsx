@@ -28,6 +28,7 @@ import {
   markAuthReveal,
 } from "@/components/auth/AuthShell";
 import { createClient } from "@/lib/supabase/client";
+import { isValidOtpCode } from "@/lib/otp-code";
 import { Turnstile, captchaConfigured } from "@/components/auth/Turnstile";
 import { prefersReducedMotion } from "@/components/ui/transitions";
 import { track } from "@/lib/analytics";
@@ -124,7 +125,7 @@ export default function SignUpPage() {
   async function confirm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
-    if (code.length !== 6) return setCodeError("Enter the 6-digit code from your email.");
+    if (!isValidOtpCode(code)) return setCodeError("Enter the email code from your email.");
     setBusy(true);
     setCodeState("checking");
     setCodeError("");
@@ -179,7 +180,7 @@ export default function SignUpPage() {
         <AuthHeading
           headingRef={headingRef}
           title="Check your email"
-          subcopy={`If this address is new to Aevia, we’ve sent a 6-digit code to ${email.trim()}.`}
+          subcopy={`If this address is new to Aevia, we’ve sent a email code to ${email.trim()}.`}
         />
         <form className="mt-8 flex flex-col gap-4" onSubmit={confirm} aria-busy={busy} noValidate>
           <CodeField id="signup-code" value={code} onChange={(value) => { setCode(value); if (codeState === "wrong") setCodeState("idle"); }} error={codeError} state={codeState} attempts={codeAttempts} />

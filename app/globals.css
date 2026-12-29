@@ -605,7 +605,7 @@
 .auth-reveal{position:fixed;inset:0;z-index:60;pointer-events:none;background:#0b0b0d;animation:auth-reveal-open 650ms cubic-bezier(.22,1,.36,1) both}
 @keyframes auth-reveal-open{from{clip-path:polygon(50% 40%,50% 40%,50% 40%);opacity:1}to{clip-path:polygon(50% -30%,-30% 130%,130% 130%);opacity:0}}
 
-/* OTP fold-into-checkmark: one real input, six visual slots split 3-3. */
+/* OTP fold-into-checkmark: one real input, 6 slots expanding to 8 for Supabase 8-digit codes. */
 .otp{position:relative;height:68px}
 .otp-slots{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:6px}
 .otp-slot{flex:1 1 0;max-width:44px;height:58px;display:flex;align-items:center;justify-content:center;border:1px solid #333338;border-radius:12px;background:#1a1a1d;box-shadow:inset 0 1px 3px rgba(0,0,0,.35),inset 0 1px 0 rgba(239,217,168,.05);transition:border-color 140ms,background-color 200ms,opacity 200ms}
@@ -626,12 +626,7 @@
 .otp[data-state="correct"] .otp-slot{border-color:transparent;background:transparent;box-shadow:none}
 .otp[data-state="correct"] .otp-dash{opacity:0;transform:scaleX(0)}
 .otp[data-state="correct"] .otp-digit{opacity:0}
-.otp[data-state="correct"] .otp-slot:nth-child(1) .otp-digit{transform:translate(118px,6px) rotate(-38deg) scale(.55)}
-.otp[data-state="correct"] .otp-slot:nth-child(2) .otp-digit{transform:translate(74px,16px) rotate(-38deg) scale(.55)}
-.otp[data-state="correct"] .otp-slot:nth-child(3) .otp-digit{transform:translate(28px,24px) rotate(-20deg) scale(.55)}
-.otp[data-state="correct"] .otp-slot:nth-child(5) .otp-digit{transform:translate(-24px,18px) rotate(52deg) scale(.55)}
-.otp[data-state="correct"] .otp-slot:nth-child(6) .otp-digit{transform:translate(-66px,-2px) rotate(52deg) scale(.55)}
-.otp[data-state="correct"] .otp-slot:nth-child(7) .otp-digit{transform:translate(-108px,-22px) rotate(52deg) scale(.55)}
+.otp[data-state="correct"] .otp-digit{transform:translate(calc((var(--otp-center) - var(--i)) * 42px),10px) rotate(calc((var(--otp-center) - var(--i)) * -18deg)) scale(.55)}
 .otp[data-state="correct"] .otp-check{opacity:1}
 .otp[data-state="correct"] .otp-check path{animation:otp-check-draw 420ms cubic-bezier(.22,1,.36,1) 170ms both}
 @keyframes otp-check-draw{to{stroke-dashoffset:0}}
@@ -640,7 +635,7 @@
 .otp[data-state="wrong"] .otp-slot{border-color:rgba(201,107,104,.75)}
 .otp[data-state="wrong"] .otp-dash{opacity:0}
 .otp[data-state="wrong"] .otp-seam{opacity:1;transform:translateX(-50%) scaleY(1)}
-@media(max-width:380px){.otp-slots{gap:4px}.otp-dash{width:9px;flex-basis:9px}.otp-digit{font-size:23px}}
+@media(max-width:380px){.otp-slots{gap:4px}.otp-dash{width:9px;flex-basis:9px}.otp-digit{font-size:23px}.otp[data-slots="8"] .otp-digit{font-size:20px}.otp[data-slots="8"] .otp-slot{border-radius:10px}}
 @media(prefers-reduced-motion:reduce){
  .otp-slot,.otp-digit,.otp-dash,.otp-seam{transition:opacity 120ms!important;animation:none!important}
  .otp[data-state="wrong"]{animation:none}

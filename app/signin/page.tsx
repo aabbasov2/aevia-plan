@@ -27,6 +27,7 @@ import {
   markAuthReveal,
 } from "@/components/auth/AuthShell";
 import { createClient } from "@/lib/supabase/client";
+import { isValidOtpCode } from "@/lib/otp-code";
 import { prefersReducedMotion } from "@/components/ui/transitions";
 
 export default function SignInPage() {
@@ -102,7 +103,7 @@ export default function SignInPage() {
   async function confirm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
-    if (code.length !== 6) return setCodeError("Enter the 6-digit code from your email.");
+    if (!isValidOtpCode(code)) return setCodeError("Enter the email code from your email.");
     setBusy(true);
     setCodeState("checking");
     setCodeError("");
@@ -155,7 +156,7 @@ export default function SignInPage() {
         <AuthHeading
           headingRef={headingRef}
           title="Check your email"
-          subcopy={`Enter the 6-digit code sent to ${email.trim()} to confirm your account.`}
+          subcopy={`Enter the email code sent to ${email.trim()} to confirm your account.`}
         />
         <form className="mt-8 flex flex-col gap-4" onSubmit={confirm} aria-busy={busy} noValidate>
           <CodeField id="signin-code" value={code} onChange={(value) => { setCode(value); if (codeState === "wrong") setCodeState("idle"); }} error={codeError} state={codeState} attempts={codeAttempts} />
