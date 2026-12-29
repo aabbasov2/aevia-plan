@@ -78,3 +78,12 @@ test("first plan respects fixed events, lunch, and breaks", () => {
       assert.ok(new Date(sorted[i].start).getTime() - prevEnd >= 20 * 60000, "break under 20m");
   }
 });
+test("evening signup: no slot today redistributes over remaining days", () => {
+  const tuesdayEvening = new Date(2026, 11, 29, 21, 8);
+  const friday = new Date(2027, 0, 1, 17, 0).toISOString();
+  const alts = buildFirstPlanAlternatives(task(240, friday), [], prefs, tuesdayEvening);
+  const balanced = alts.find((a) => a.id === "balanced")!;
+  assert.equal(balanced.scheduledMinutes, 240);
+  assert.equal(balanced.daysUsed, 3);
+  assert.ok(balanced.blocks.every((b) => new Date(b.start).getDay() >= 3));
+});

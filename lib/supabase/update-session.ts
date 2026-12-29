@@ -35,6 +35,15 @@ export async function updateSession(request: NextRequest) {
   const claims = claimsData?.claims;
   const safeNext = safeNextPath(request.nextUrl.searchParams.get("next"));
 
+  // A deleted user's JWT can remain cryptographically valid until expiry.
+  // Never bounce the deletion landing back into the app; expire auth cookies.
+  if (pathname === "/signin" && request.nextUrl.searchParams.get("accountDataDeleted") === "1") {
+    request.cookies.getAll().filter(({ name }) => name.startsWith("sb-")).forEach(({ name }) => {
+      response.cookies.set(name, "", { path: "/", maxAge: 0 });
+    });
+    return response;
+  }
+
   if (claims && (pathname === "/" || pathname === "/signin" || pathname === "/signup" || pathname === "/forgot-password")) {
     const home = request.nextUrl.clone();
     home.pathname = pathname === "/" ? "/today" : pathname === "/signup" && safeNext === "/today" ? "/onboarding" : safeNext;

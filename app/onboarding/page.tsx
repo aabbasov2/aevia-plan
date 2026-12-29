@@ -82,13 +82,17 @@ export default function OnboardingPage() {
         if (intent.durationMinutes) setHours(Math.max(0.25, Math.round(intent.durationMinutes / 15) / 4));
         if (intent.sessionMinutes) setSessionMinutes(intent.sessionMinutes);
         if (intent.rationale) setEstimateNote(`${intent.estimateSource === "ai" ? "AI estimate" : "Estimate"}${typeof intent.confidence === "number" ? ` · confidence ${Math.round(intent.confidence * 100)}%` : ""} — ${intent.rationale} Edit hours/deadline if it is wrong.`);
-        if (intent.deadline) { setDeadline(intent.deadline.slice(0, 10)); const t = intent.deadline.slice(11, 16); if (/^\d{2}:\d{2}$/.test(t)) setDeadlineTime(t); }
+        if (intent.deadline) { const d = new Date(intent.deadline); if (!Number.isNaN(d.getTime())) { setDeadline(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`); setDeadlineTime(`${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`); } }
         track("intent_carried", { source: intent.source, has_deadline: Boolean(intent.deadline) });
       }
       try {
         const r = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null");
         if (r && Date.now() - (r.savedAt ?? 0) <= DRAFT_TTL_MS) {
-          setStep(r.step || 0); setHours(r.hours || 5); setDeadline(r.deadline || ""); setDeadlineTime(r.deadlineTime || "17:00"); if (["balanced","light","deadline"].includes(r.strategy)) setStrategy(r.strategy);
+          setStep(r.step || 0);
+          // Fresh signup intent wins over a stale onboarding draft from a
+          // previous account/session (edited 4h + deadline must not revert).
+          if (!intent) { setHours(r.hours || 5); setDeadline(r.deadline || ""); setDeadlineTime(r.deadlineTime || "17:00"); }
+          if (["balanced","light","deadline"].includes(r.strategy)) setStrategy(r.strategy);
           setStart(r.start || "09:00"); setEnd(r.end || "20:00"); setPlan(r.plan || "student");
           if (r.task && !intent) setTask(r.task);
           if (typeof r.lunchEnabled === "boolean") setLunchEnabled(r.lunchEnabled);
@@ -148,7 +152,7 @@ export default function OnboardingPage() {
       if (d && typeof d.durationMinutes === "number") {
         setHours(Math.max(0.25, Math.round(d.durationMinutes / 15) / 4));
         if (d.sessionMinutes) setSessionMinutes(d.sessionMinutes);
-        if (d.deadline) { setDeadline(d.deadline.slice(0, 10)); setDeadlineTime(new Date(d.deadline).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })); }
+        if (d.deadline) { const dl = new Date(d.deadline); setDeadline(`${dl.getFullYear()}-${String(dl.getMonth() + 1).padStart(2, "0")}-${String(dl.getDate()).padStart(2, "0")}`); setDeadlineTime(`${String(dl.getHours()).padStart(2, "0")}:${String(dl.getMinutes()).padStart(2, "0")}`); }
         setEstimateNote(`${d.source === "ai" ? "AI estimate" : "Estimate"} · confidence ${Math.round((d.confidence ?? 0) * 100)}% — ${d.rationale} Edit hours/deadline if it is wrong.`);
       }
     } catch { setEstimateNote("Estimate unavailable — set the hours yourself."); }

@@ -5,6 +5,7 @@ import { Download, LoaderCircle, ShieldCheck, Trash2 } from "lucide-react";
 import { PROJECTS } from "@/lib/projects";
 import { useStore } from "@/lib/store";
 import { createClient } from "@/lib/supabase/client";
+import { deletedAccountPath, withDeleteTimeout } from "@/lib/account-delete-client";
 import { analyticsConsent, clearAnalyticsOnDeletion, setAnalyticsConsent, withdrawAnalyticsConsent } from "@/lib/analytics";
 
 
@@ -105,51 +106,46 @@ export function PrivacyDataCard() {
     if (deleting || confirmation !== "DELETE") return;
     setDeleting(true);
     setNotice(null);
+    let redirecting = false;
     try {
-      const serverRes = await fetch("/api/account/export");
-      if (serverRes.ok) {
-        const payload = await serverRes.json();
-        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = `aevia-data-export-${new Date().toISOString().slice(0, 10)}.json`;
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        URL.revokeObjectURL(url);
-        setNotice({ kind: "success", text: "Your full Aevia data export has downloaded as JSON." });
-        return;
-      }
-      // Offline / server unavailable: honest local snapshot fallback below.
       const supabase = createClient();
-      const { data: { user }, error: userError } = await supabase.auth.getUser();
+      const { data: { user }, error: userError } = await withDeleteTimeout(supabase.auth.getUser(), 10_000);
       if (userError || !user) throw new Error("Your session has expired. Sign in again before deleting your data.");
 
       try { window.localStorage.setItem("aevia-deleting", "1"); } catch { /* ignore */ }
-      const res = await fetch("/api/account/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirmation: "DELETE" }) });
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 30_000);
+      let res: Response;
+      try {
+        res = await fetch("/api/account/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirmation: "DELETE" }), signal: controller.signal });
+      } finally {
+        window.clearTimeout(timeout);
+      }
       const receipt = await res.json().catch(() => null);
-      if (!res.ok) { try { window.localStorage.removeItem("aevia-deleting"); } catch { /* ignore */ } throw new Error(receipt?.error || "Deletion failed. Contact privacy@aeviaplan.com."); }
-      // Clear this device's copy so a pending sync cannot resurrect the
-      // workspace, including legacy/pending-sync keys for this account.
+      if (!res.ok) throw new Error(receipt?.error || "Deletion failed. Contact privacy@aeviaplan.com.");
       try {
         const keys = Object.keys(window.localStorage).filter((key) =>
           key === "aevia-plan-store" ||
           key.startsWith(`aevia-plan-store:${user.id}`) ||
           key.startsWith(`aevia-plan-store:legacy-backup:${user.id}`) ||
           key === `aevia-pending-sync:${user.id}` ||
+          key === "aevia-deleting" ||
           (key === "aevia-last-synced-account" && window.localStorage.getItem(key) === user.id),
         );
         keys.forEach((key) => window.localStorage.removeItem(key));
       } catch { /* server-side deletion above is the source of truth */ }
-
-      // Server route deleted workspace + Google connection + Auth identity.
       clearAnalyticsOnDeletion();
-      await supabase.auth.signOut();
-      window.location.assign(`/signin?accountDataDeleted=1&googleRevoked=${receipt?.googleConnected && !receipt?.googleRevoked ? "0" : "1"}`);
+      // Auth identity is already gone; global sign-out can hang/fail on a
+      // deleted user. Local sign-out only clears this browser, time-boxed.
+      await withDeleteTimeout(supabase.auth.signOut({ scope: "local" }), 5_000).catch(() => undefined);
+      redirecting = true;
+      window.location.replace(deletedAccountPath(receipt?.googleConnected, receipt?.googleRevoked));
     } catch (error) {
-      setNotice({ kind: "error", text: error instanceof Error ? error.message : "Deletion failed. Please try again or contact privacy@aeviaplan.com." });
-      setDeleting(false);
+      try { window.localStorage.removeItem("aevia-deleting"); } catch { /* ignore */ }
+      const timedOut = error instanceof DOMException && error.name === "AbortError";
+      setNotice({ kind: "error", text: timedOut ? "Deletion timed out. Refresh and check whether you are signed out; if not, try again or contact privacy@aeviaplan.com." : error instanceof Error ? error.message : "Deletion failed. Please try again or contact privacy@aeviaplan.com." });
+    } finally {
+      if (!redirecting) setDeleting(false);
     }
   }
 

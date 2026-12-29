@@ -206,6 +206,17 @@ export function buildFirstPlanAlternatives(
     // Deadline-safe keeps the deadline day as buffer when there is room.
     let eligible = id === "deadline" && deadline && days.length >= 4 ? days.slice(0, -1) : days;
     if (total > cfg.cap * eligible.length && eligible.length < days.length) eligible = days;
+    // Exclude days with no realistic session left (e.g. signup at 21:08
+    // with a 20:00 day end): allocating to today then failing to place it
+    // silently dropped an hour instead of spreading it over Wed-Fri.
+    const usable = eligible.filter((day) => {
+      const dayStart = addMinutes(day, win.start).getTime();
+      const dayEnd = addMinutes(day, win.end).getTime();
+      const from = Math.max(dayStart, now.getTime());
+      const to = Math.min(dayEnd, deadline?.getTime() ?? dayEnd);
+      return to - from >= 45 * 60_000;
+    });
+    if (usable.length && total <= cfg.cap * usable.length) eligible = usable;
     const target = Math.min(total, cfg.cap * eligible.length);
     const activeCount = Math.max(1, Math.min(eligible.length, Math.ceil(target / cfg.ideal)));
     const active = Array.from({ length: activeCount }, (_, i) => eligible[Math.floor((i * eligible.length) / activeCount)]);

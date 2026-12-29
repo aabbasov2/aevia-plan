@@ -296,6 +296,21 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
     let active = false;
     async function start() {
       try {
+        // Recover browsers left mid-deletion by an older build: do not sit
+        // on the loading screen with a deleted/stale session.
+        try {
+          if (window.localStorage.getItem("aevia-deleting")) {
+            window.localStorage.removeItem("aevia-deleting");
+            const { data, error } = await withTimeout(createClient().auth.getUser(), AUTH_REQUEST_TIMEOUT_MS, "Supabase sign-in is taking too long. Check your connection and try again.");
+            if (error || !data.user) {
+              await withTimeout(createClient().auth.signOut({ scope: "local" }), 5_000, "sign-out timeout").catch(() => undefined);
+              window.location.replace("/signin?accountDataDeleted=1");
+              return;
+            }
+            // Older build set the flag then exported instead of deleting;
+            // account still exists, so fall through and open the app.
+          }
+        } catch { /* continue normal auth check */ }
         const supabase = createClient();
         setLoadingMessage("Checking your sign-in…");
         const { data, error } = await withTimeout(
