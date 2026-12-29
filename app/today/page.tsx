@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { format } from "date-fns";
 import { CalendarDays, CalendarPlus, Check, ChevronDown, Image as ImageIcon, ListTodo } from "lucide-react";
 import { useStore } from "@/lib/store";
@@ -44,6 +44,7 @@ export default function TodayPage() {
   const [createEventOpen, setCreateEventOpen] = useState(false);
   const [createEventStart, setCreateEventStart] = useState<Date | null>(null);
   const [sceneMenuOpen, setSceneMenuOpen] = useState(false);
+  const sceneMenuRef = useRef<HTMLDivElement>(null);
   const [focusTaskRequest, setFocusTaskRequest] = useState<string | undefined>();
   const [focusStartRequest, setFocusStartRequest] = useState<{ taskId: string; durationMinutes: number; requestId: string } | undefined>();
 
@@ -61,6 +62,22 @@ export default function TodayPage() {
     const timer = window.setInterval(() => setNow(new Date()), 30_000);
     return () => window.clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    if (!sceneMenuOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!sceneMenuRef.current?.contains(event.target as Node)) setSceneMenuOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setSceneMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [sceneMenuOpen]);
 
   const todayData = useMemo(() => {
     if (!now) return null;
@@ -113,10 +130,12 @@ export default function TodayPage() {
   return <div className="min-h-screen bg-[var(--bg)]">
     <div className="mx-auto w-full max-w-[1560px] px-4 pb-10 pt-6 sm:px-6 xl:px-8">
       {/* Scene band: demoted photo, prominent clock, now/next */}
-      <section aria-label="Scene and current time" className="relative mb-6 flex min-h-[164px] items-end overflow-hidden rounded-[22px] sm:min-h-[188px]">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={selectedScene.image} alt="" className="absolute inset-0 h-full w-full object-cover object-[center_38%] brightness-[.62] saturate-[.92]" />
-        <div aria-hidden="true" className="absolute inset-0 bg-[linear-gradient(90deg,rgba(5,6,8,.78),rgba(5,6,8,.28)_58%,rgba(5,6,8,.05)),linear-gradient(0deg,rgba(5,6,8,.55),transparent_55%)]" />
+      <section aria-label="Scene and current time" className="relative z-20 mb-6 flex min-h-[164px] items-end rounded-[22px] sm:min-h-[188px]">
+        <div aria-hidden="true" className="absolute inset-0 overflow-hidden rounded-[22px]">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={selectedScene.image} alt="" className="absolute inset-0 h-full w-full object-cover object-[center_38%] brightness-[.62] saturate-[.92]" />
+          <div className="absolute inset-0 bg-[linear-gradient(90deg,rgba(5,6,8,.78),rgba(5,6,8,.28)_58%,rgba(5,6,8,.05)),linear-gradient(0deg,rgba(5,6,8,.55),transparent_55%)]" />
+        </div>
         <div className="relative z-10 flex w-full items-end justify-between gap-6 px-5 py-5 sm:px-8 sm:py-7">
           <div>
             <p className="text-[15px] text-[#e8e2d4]">{greeting}{displayName ? `, ${displayName}` : ""}</p>
@@ -138,7 +157,7 @@ export default function TodayPage() {
             </> : <p className="text-[13px] text-[#cfc9b8]">Nothing else scheduled today</p>}
           </div>
         </div>
-        <div className="absolute right-4 top-4 z-20">
+        <div ref={sceneMenuRef} className="absolute right-4 top-4 z-30">
           <button type="button" className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-black/35 px-3 py-1.5 text-[12px] text-white backdrop-blur transition hover:bg-black/55" aria-expanded={sceneMenuOpen} aria-label={`Choose background scene, current scene: ${selectedScene.label}`} onClick={() => setSceneMenuOpen((open) => !open)}><ImageIcon size={14} /><span className="hidden sm:inline">Scene</span><ChevronDown size={13} /></button>
           {sceneMenuOpen && <div className="absolute right-0 top-10 z-30 w-[284px] rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] p-3 shadow-2xl">
             <div className="mb-2 px-1"><p className="text-[12px] font-medium text-fg">Choose your scene</p><p className="mt-0.5 text-[10px] text-fg-muted">A calmer backdrop for your day.</p></div>
