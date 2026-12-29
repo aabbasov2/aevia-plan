@@ -5,7 +5,7 @@ import { Download, LoaderCircle, ShieldCheck, Trash2 } from "lucide-react";
 import { PROJECTS } from "@/lib/projects";
 import { useStore } from "@/lib/store";
 import { createClient } from "@/lib/supabase/client";
-import { deletedAccountPath, withDeleteTimeout } from "@/lib/account-delete-client";
+import { deleteReauthMethod, deletedAccountPath, withDeleteTimeout, type DeleteReauthMethod } from "@/lib/account-delete-client";
 import { analyticsConsent, clearAnalyticsOnDeletion, setAnalyticsConsent, withdrawAnalyticsConsent } from "@/lib/analytics";
 
 
@@ -17,6 +17,12 @@ export function PrivacyDataCard() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [confirmation, setConfirmation] = useState("");
   const [deleting, setDeleting] = useState(false);
+  const [reauthMethod, setReauthMethod] = useState<DeleteReauthMethod>("email-code");
+  const [accountEmail, setAccountEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [emailCode, setEmailCode] = useState("");
+  const [codeSent, setCodeSent] = useState(false);
+  const [sendingCode, setSendingCode] = useState(false);
   const [consent, setConsent] = useState<string | null>(null);
   const confirmationRef = useRef<HTMLInputElement>(null);
   useEffect(() => { setConsent(analyticsConsent()); }, []);
@@ -111,6 +117,17 @@ export function PrivacyDataCard() {
       const supabase = createClient();
       const { data: { user }, error: userError } = await withDeleteTimeout(supabase.auth.getUser(), 10_000);
       if (userError || !user) throw new Error("Your session has expired. Sign in again before deleting your data.");
+      // Inline re-auth: never send the user away to sign out/in. A fresh
+      // password or email-code sign-in updates the session's auth timestamp,
+      // which the delete endpoint verifies server-side.
+      if (!user.email) throw new Error("We couldn’t confirm your account email. Contact privacy@aeviaplan.com.");
+      if (reauthMethod === "password") {
+        const { error } = await withDeleteTimeout(supabase.auth.signInWithPassword({ email: user.email, password }), 15_000);
+        if (error) throw new Error("That password didn’t match. Check it and try again — nothing was deleted.");
+      } else {
+        const { error } = await withDeleteTimeout(supabase.auth.verifyOtp({ email: user.email, token: emailCode.trim(), type: "email" }), 15_000);
+        if (error) throw new Error("That code didn’t match. Check the latest code and try again — nothing was deleted.");
+      }
 
       try { window.localStorage.setItem("aevia-deleting", "1"); } catch { /* ignore */ }
       const controller = new AbortController();
@@ -149,6 +166,21 @@ export function PrivacyDataCard() {
     }
   }
 
+  async function sendDeleteCode() {
+    if (sendingCode || !accountEmail) return;
+    setSendingCode(true); setNotice(null);
+    try {
+      const { error } = await createClient().auth.signInWithOtp({ email: accountEmail, options: { shouldCreateUser: false } });
+      if (error) throw error;
+      setCodeSent(true);
+      setNotice({ kind: "success", text: `Confirmation code sent to ${accountEmail}.` });
+    } catch {
+      setNotice({ kind: "error", text: "We couldn’t send a code. Wait a minute and try again." });
+    } finally { setSendingCode(false); }
+  }
+
+  const reauthReady = reauthMethod === "password" ? password.length > 0 : emailCode.trim().length >= 6;
+
   return (
     <section aria-labelledby="privacy-data-title" className="mt-7 rounded-2xl border border-[var(--border)] bg-[var(--surface-2)] p-5 sm:p-6">
       <div className="flex items-start gap-3">
@@ -176,7 +208,13 @@ export function PrivacyDataCard() {
             className="btn h-9 border-rose-300/30 px-3 text-[#efa2ab] hover:border-rose-300/50"
             aria-expanded={false}
             aria-controls="delete-account-confirm"
-            onClick={() => { setConfirmOpen(true); requestAnimationFrame(() => confirmationRef.current?.focus()); }}
+            onClick={async () => {
+              setConfirmOpen(true);
+              const { data: { user } } = await createClient().auth.getUser();
+              setAccountEmail(user?.email ?? "");
+              setReauthMethod(deleteReauthMethod((user?.identities ?? []).map((identity) => identity.provider)));
+              requestAnimationFrame(() => confirmationRef.current?.focus());
+            }}
           >
             <Trash2 size={13} aria-hidden="true" />Delete my account
           </button>
@@ -207,12 +245,27 @@ export function PrivacyDataCard() {
             onChange={(event) => setConfirmation(event.target.value)}
             placeholder="DELETE"
           />
+          {reauthMethod === "password" ? (
+            <>
+              <label htmlFor="delete-account-password" className="mt-4 block text-[12px] font-medium text-fg">Confirm your password</label>
+              <input id="delete-account-password" type="password" className="input mt-1.5" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Your password" />
+              <button type="button" className="mt-2 text-[12px] font-medium text-gold underline decoration-gold/40 underline-offset-2" onClick={() => setReauthMethod("email-code")}>Use an email code instead</button>
+            </>
+          ) : (
+            <>
+              <label htmlFor="delete-account-code" className="mt-4 block text-[12px] font-medium text-fg">Confirm with an email code</label>
+              <div className="mt-1.5 flex flex-wrap gap-2">
+                <input id="delete-account-code" className="input min-w-40 flex-1" inputMode="numeric" autoComplete="one-time-code" value={emailCode} onChange={(event) => setEmailCode(event.target.value.replace(/\D/g, "").slice(0, 8))} placeholder="6-digit code" />
+                <button type="button" disabled={sendingCode || !accountEmail} className="btn h-10 px-3" onClick={sendDeleteCode}>{sendingCode ? "Sending…" : codeSent ? "Resend code" : "Email me a code"}</button>
+              </div>
+            </>
+          )}
           <div className="mt-4 flex flex-wrap gap-2">
-            <button type="submit" disabled={deleting || confirmation !== "DELETE"} className="btn h-9 border-rose-300/40 bg-rose-400/15 px-3 text-[#efa2ab] hover:border-rose-300/60" aria-busy={deleting}>
+            <button type="submit" disabled={deleting || confirmation !== "DELETE" || !reauthReady} className="btn h-9 border-rose-300/40 bg-rose-400/15 px-3 text-[#efa2ab] hover:border-rose-300/60" aria-busy={deleting}>
               {deleting ? <LoaderCircle size={13} className="animate-spin" aria-hidden="true" /> : <Trash2 size={13} aria-hidden="true" />}
               {deleting ? "Deleting…" : "Permanently delete"}
             </button>
-            <button type="button" disabled={deleting} className="btn h-9 px-3" onClick={() => { setConfirmOpen(false); setConfirmation(""); }}>
+            <button type="button" disabled={deleting} className="btn h-9 px-3" onClick={() => { setConfirmOpen(false); setConfirmation(""); setPassword(""); setEmailCode(""); }}>
               Cancel
             </button>
           </div>

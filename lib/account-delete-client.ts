@@ -15,3 +15,9 @@ export async function withDeleteTimeout<T>(request: PromiseLike<T>, timeoutMs: n
     if (timeout) clearTimeout(timeout);
   }
 }
+
+export type DeleteReauthMethod = "password" | "email-code";
+/** Password accounts confirm inline; Google/code-only accounts get an email code. */
+export function deleteReauthMethod(providers: readonly string[]): DeleteReauthMethod {
+  return providers.includes("email") ? "password" : "email-code";
+}

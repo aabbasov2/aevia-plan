@@ -23,13 +23,13 @@ export async function POST(request: Request) {
     const { data, error } = await supabase.auth.getClaims();
     if (error || !hasRecentAuth(data?.claims as Record<string, unknown> | undefined)) {
       return NextResponse.json(
-        { error: "For security, sign out and sign back in, then delete your account within 10 minutes.", code: "reauth_required" },
+        { error: "Confirm it’s you in the delete dialog, then try again.", code: "reauth_required" },
         { status: 401 },
       );
     }
   } catch {
     return NextResponse.json(
-      { error: "For security, sign out and sign back in, then delete your account within 10 minutes.", code: "reauth_required" },
+      { error: "Confirm it’s you in the delete dialog, then try again.", code: "reauth_required" },
       { status: 401 },
     );
   }
