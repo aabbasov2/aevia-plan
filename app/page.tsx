@@ -1,6 +1,11 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { CalendarCheck2 } from "lucide-react";
 import { AeviaWordmark } from "@/components/brand/AeviaWordmark";
+
+export const metadata: Metadata = {
+  alternates: { canonical: "/", languages: { en: "/", et: "/et", "x-default": "/" } },
+};
 
 const steps = [
   { title: "Say what needs to happen", body: "Add tasks in plain language, with deadlines and realistic effort." },

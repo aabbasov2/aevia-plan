@@ -4,6 +4,7 @@ import { LegalPage, LegalSection } from "@/components/legal/LegalPage";
 export const metadata: Metadata = {
   title: "Accessibility",
   description: "Aevia's accessibility commitment, current status, known limitations and feedback route.",
+  alternates: { canonical: "/accessibility" },
 };
 
 export default function AccessibilityPage() {

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { LegalPage, LegalSection } from "@/components/legal/LegalPage";
 
-export const metadata: Metadata = { title: "Terms of Service", description: "Terms for using the Aevia MVP beta." };
+export const metadata: Metadata = { title: "Terms of Service", description: "Terms for using the Aevia MVP beta.", alternates: { canonical: "/terms" } };
 
 export default function TermsPage() {
   return (

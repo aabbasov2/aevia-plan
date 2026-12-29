@@ -20,7 +20,6 @@ export const metadata: Metadata = {
   description: "Aevia Plan turns shifts, classes and deadlines into a week that actually fits — and replans when life changes. Free to start, first student semester free.",
   applicationName: "Aevia Plan",
   keywords: ["AI planner for working students","study planner Estonia","calendar planner","schedule study around work shifts","student task planner","Aevia Plan"],
-  alternates: { canonical: "/", languages: { en: "/", et: "/et", "x-default": "/" } },
   robots: { index: true, follow: true },
   openGraph: { title: "Aevia Plan — AI Planner for Working Students", description: "Fit study around work shifts, classes and deadlines. Capacity-aware planning that replans when the day changes.", url: "https://aeviaplan.com/", siteName: "Aevia Plan", type: "website", locale: "en_GB", images: [{ url: "/opengraph-image", width: 1200, height: 630, alt: "Aevia Plan — AI planner for working students" }] },
   twitter: { card: "summary_large_image", title: "Aevia Plan — AI Planner for Working Students", description: "Fit study around work shifts, classes and deadlines.", images: ["/opengraph-image"] },

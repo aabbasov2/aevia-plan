@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { LegalPage, LegalSection } from "@/components/legal/LegalPage";
 
-export const metadata: Metadata = { title: "Privacy Policy", description: "How Aevia handles account, planning, calendar, AI, cookie and technical data." };
+export const metadata: Metadata = { title: "Privacy Policy", description: "How Aevia handles account, planning, calendar, AI, cookie and technical data.", alternates: { canonical: "/privacy" } };
 
 export default function PrivacyPage() {
   return (
