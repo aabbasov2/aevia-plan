@@ -5,7 +5,7 @@ export const metadata: Metadata = { title: "Privacy Policy", description: "How A
 
 export default function PrivacyPage() {
   return (
-    <LegalPage title="Privacy Policy" updated="27 December 2026">
+    <LegalPage title="Privacy Policy" updated="29 December 2026">
       <p>This policy explains what personal data Aevia collects, why it is used, who receives it, how long it is kept, and the rights you have. Aevia is currently an MVP beta; material changes will be reflected here with a new date and, where appropriate, notice in the product or by email.</p>
 
       <LegalSection title="Who is responsible">
@@ -18,7 +18,7 @@ export default function PrivacyPage() {
       </LegalSection>
 
       <LegalSection title="Data collected automatically">
-        <p>When you use Aevia, technical data may be processed to operate and secure the service, such as IP address, browser and device information, timestamps, error logs and security events. Aevia does not sell personal data and does not use advertising trackers. Optional privacy-friendly analytics (Plausible) loads only after you accept the consent banner; rejecting is equally easy and you can withdraw in one tap in Settings (Privacy & your data) or by contacting privacy@aeviaplan.com. Raw analytics events are kept no longer than 13 months, then aggregated or deleted. Analytics events are allowlisted product milestones (for example first plan applied) without task content.</p>
+        <p>When you use Aevia, technical data may be processed to operate and secure the service, such as IP address, browser and device information, timestamps, error logs and security events. Aevia does not sell personal data and does not use advertising trackers. Optional privacy-friendly analytics (Plausible) loads only after you accept the consent banner; rejecting is equally easy and you can withdraw in one tap in Settings (Privacy & your data) or by contacting privacy@aeviaplan.com. Raw analytics events are kept no longer than 13 months, then aggregated or deleted. Analytics events are allowlisted product milestones (for example first plan applied, active minutes per session) without task content, stored first-party and in Plausible (EU) only after consent. Separately, Aevia records per-account AI usage (call counts, token counts and estimated cost, never prompt content) to enforce plan allowances and control costs under legitimate interests; this ledger is deleted with your account and included in your data export.</p>
       </LegalSection>
 
       <LegalSection title="Why data is used and legal bases">

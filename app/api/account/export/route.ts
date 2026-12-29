@@ -3,6 +3,7 @@ import { requireApiUser } from "@/lib/api-guard";
 import { createClient } from "@/lib/supabase/server";
 import { createGoogleAdminClient } from "@/lib/google-calendar-server";
 import { billingExportMetadata, googleExportMetadata } from "@/lib/account-export";
+import { analyticsAdmin } from "@/lib/analytics-server";
 
 // GDPR export v2: server-side, RLS-scoped reads of every user table.
 // Google tokens and billing identifiers are never included.
@@ -31,6 +32,16 @@ export async function GET(request: Request) {
       data[table] = rows ?? [];
     }
   }
+
+  // product_events is service-role-only; export own rows explicitly.
+  try {
+    const admin = analyticsAdmin();
+    if (!admin) throw new Error("unconfigured");
+    const { data: rows, error } = await admin.from("product_events")
+      .select("event, props, created_at").eq("user_id", userId).limit(10000);
+    if (error) throw error;
+    data.product_events = rows ?? [];
+  } catch { unavailable.push("product_events"); data.product_events = []; }
 
   const { data: profile } = await supabase.from("profiles").select("display_name, timezone, created_at").eq("id", userId).maybeSingle();
   const { data: billing } = await supabase.from("billing_customers").select("plan, status, current_period_end").eq("user_id", userId).maybeSingle();

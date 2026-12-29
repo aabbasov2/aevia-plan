@@ -1,4 +1,5 @@
 import { recordAiSpend } from "./ai-spend.ts";
+import { recordAiUsage } from "./analytics-server.ts";
 
 const GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions";
 
@@ -117,6 +118,10 @@ export async function generateGroqContent(
     /** Spend reservation already counted; first billed attempt settles it. */
     spendReserveMicroEur?: number;
     onSpendRecorded?: () => void;
+    /** Per-user usage/spend ledger (no content recorded). */
+    userId?: string;
+    /** Weighted quota units for this call (vision = 3). */
+    units?: number;
   } = {},
 ): Promise<Response> {
   const apiKey = process.env.GROQ_API_KEY;
@@ -155,13 +160,21 @@ export async function generateGroqContent(
       // Record every billed attempt, fallbacks included. Awaited so the
       // ceiling counter is current before the next request checks it;
       // recordAiSpend never throws into the request path.
-      await recordAiSpend({
+      const recorded = await recordAiSpend({
         model,
         route: options.route ?? "ai",
         inputTokens: usage?.prompt_tokens ?? 0,
         outputTokens: usage?.completion_tokens ?? 0,
         reservedMicroEur: spendReserveMicroEur,
       });
+      if (options.userId) {
+        await recordAiUsage({
+          userId: options.userId, units: options.units ?? 1,
+          inputTokens: usage?.prompt_tokens ?? 0,
+          outputTokens: usage?.completion_tokens ?? 0,
+          costMicroEur: recorded?.costMicroEur ?? 0,
+        });
+      }
       spendReserveMicroEur = 0;
       options.onSpendRecorded?.();
     }

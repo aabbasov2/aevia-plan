@@ -49,6 +49,6 @@ export async function revokeGoogleToken(
 export const DELETE_TABLES = [
   "assistant_messages", "alpha_feedback", "captured_distractions", "focus_sessions",
   "inbox_items", "thoughts", "calendar_events", "commitments", "tasks",
-  "ai_usage_counters", "student_verifications", "billing_customers",
+  "product_events", "ai_usage_counters", "student_verifications", "billing_customers",
   "google_calendar_connections", "user_preferences",
 ] as const;

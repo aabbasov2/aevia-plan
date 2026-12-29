@@ -258,7 +258,7 @@ export async function POST(request: Request) {
         { role: "user", parts: [{ text: `Current date: ${today}\nTimezone: ${timeZone}\nCurrent task and calendar context (JSON): ${context}\nCurrent request: ${body.message.trim()}` }] },
       ],
       generationConfig: { responseMimeType: "application/json", responseSchema, temperature: 0.45 },
-    }, { route: "interpret-command", spendReserveMicroEur: reservation.spendReserveMicroEur, onSpendRecorded: reservation.markSpendRecorded });
+    }, { route: "interpret-command", spendReserveMicroEur: reservation.spendReserveMicroEur, userId: guard.userId, onSpendRecorded: reservation.markSpendRecorded });
 
     if (!response.ok) {
       await reservation.refund();

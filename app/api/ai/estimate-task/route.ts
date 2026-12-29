@@ -59,7 +59,7 @@ export async function POST(request: Request) {
       ].join(" ") }] },
       contents: [{ role: "user", parts: [{ text: `Now: ${new Date().toISOString()}\nTimezone: ${tz}\nTask: ${text}` }] }],
       generationConfig: { responseMimeType: "application/json", responseSchema: schema, temperature: 0.1, maxOutputTokens: 400 },
-    }, { route: "estimate-task", spendReserveMicroEur: spendReserve });
+    }, { route: "estimate-task", spendReserveMicroEur: spendReserve, userId });
     if (!response.ok) { await refund(); return NextResponse.json(fallback); }
     const payload = await response.json();
     const raw = payload.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? "").join("");

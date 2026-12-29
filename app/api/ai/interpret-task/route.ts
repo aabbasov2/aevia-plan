@@ -130,7 +130,7 @@ export async function POST(request: Request) {
         responseSchema,
         temperature: 0.1,
       },
-    }, { route: "interpret-task", spendReserveMicroEur: reservation.spendReserveMicroEur, onSpendRecorded: reservation.markSpendRecorded });
+    }, { route: "interpret-task", spendReserveMicroEur: reservation.spendReserveMicroEur, userId: guard.userId, onSpendRecorded: reservation.markSpendRecorded });
 
     if (!response.ok) {
       await reservation.refund();

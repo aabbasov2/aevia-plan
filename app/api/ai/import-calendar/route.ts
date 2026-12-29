@@ -94,7 +94,7 @@ export async function POST(request: Request) {
       {
         kind: "vision",
         route: "import-calendar",
-        spendReserveMicroEur: reservation.spendReserveMicroEur,
+        spendReserveMicroEur: reservation.spendReserveMicroEur, userId: guard.userId, units: AI_VISION_WEIGHT,
         onSpendRecorded: reservation.markSpendRecorded,
         validateText: (text) => {
           const candidate = parseModelJson(text);

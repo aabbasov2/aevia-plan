@@ -5,6 +5,8 @@ export const ANALYTICS_EVENTS = [
   "signup_started", "signup_completed", "intent_carried", "first_task_created",
   "capacity_set", "first_plan_previewed", "first_plan_applied", "first_block_seen",
   "ai_proposal_accepted", "ai_proposal_rejected", "disruption_replan_applied", "d7_return",
+  "session_time", "checkout_started", "checkout_completed", "plan_upgraded",
+  "task_completed", "focus_session_completed", "calendar_connected",
 ] as const;
 export type AnalyticsEvent = typeof ANALYTICS_EVENTS[number];
 export const EVENT_PROPS: Record<AnalyticsEvent, readonly string[]> = {
@@ -13,6 +15,10 @@ export const EVENT_PROPS: Record<AnalyticsEvent, readonly string[]> = {
   first_plan_previewed: ["blocks", "still_needs_time"], first_plan_applied: ["blocks"],
   first_block_seen: [], ai_proposal_accepted: ["surface"], ai_proposal_rejected: ["surface"],
   disruption_replan_applied: [], d7_return: ["days_since_signup"],
+  session_time: ["active_minutes"], checkout_started: ["plan", "interval"],
+  checkout_completed: ["plan", "interval"], plan_upgraded: ["plan"],
+  task_completed: [], focus_session_completed: ["minutes_bucket"],
+  calendar_connected: ["provider"],
 };
 export const CONSENT_KEY = "aevia-analytics-consent";
 const CONSENT_VERSION = "1";
@@ -44,9 +50,25 @@ export function sanitizeProps(event: AnalyticsEvent, props: Record<string, strin
 }
 type Queued = { event: AnalyticsEvent; props: Record<string, string | number | boolean> };
 const queue: Queued[] = [];
+function sessionId(): string {
+  try {
+    let id = sessionStorage.getItem("aevia-session-id");
+    if (!id) { id = crypto.randomUUID(); sessionStorage.setItem("aevia-session-id", id); }
+    return id;
+  } catch { return "00000000-0000-4000-8000-000000000000"; }
+}
 export function track(event: AnalyticsEvent, props: Record<string, string | number | boolean> = {}) {
   if (typeof window === "undefined" || analyticsConsent() !== "granted") return;
   const item = { event, props: sanitizeProps(event, props) };
+  // First-party mirror (same consent gate) so funnel/retention/session
+  // aggregates exist even if Plausible env is unset. Allowlisted props only.
+  try {
+    void fetch("/api/analytics/event", {
+      method: "POST", keepalive: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ event: item.event, props: item.props, sessionId: sessionId() }),
+    }).catch(() => {});
+  } catch { /* analytics never blocks product */ }
   const w = window as unknown as { plausible?: (e: string, o?: unknown) => void };
   if (!w.plausible) { if (queue.length < 50) queue.push(item); return; } // until script loads
   for (const q of queue.splice(0)) w.plausible(q.event, { props: q.props });

@@ -45,7 +45,7 @@ export async function POST(request: Request) {
       ].join(" ") }] },
       contents: [{ role: "user", parts: [{ text: `Task title: ${taskTitle}\nTask notes: ${taskNotes || "(none provided)"}` }] }],
       generationConfig: { temperature: 0.3, maxOutputTokens: 100 },
-    }, { route: "focus-step", spendReserveMicroEur: reservation.spendReserveMicroEur, onSpendRecorded: reservation.markSpendRecorded });
+    }, { route: "focus-step", spendReserveMicroEur: reservation.spendReserveMicroEur, userId: guard.userId, onSpendRecorded: reservation.markSpendRecorded });
     if (!response.ok) { await reservation.refund(); return NextResponse.json({ error: "Aevia couldn't suggest a first step just now. Your focus session is unchanged." }, { status: 502 }); }
     const data = await response.json();
     const step = data.candidates?.[0]?.content?.parts?.map((part: { text?: string }) => part.text ?? "").join("").trim();

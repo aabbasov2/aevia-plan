@@ -103,7 +103,7 @@ export async function POST(request: Request) {
         `Calendar events: ${JSON.stringify(events)}`,
       ].join("\n") }] }],
       generationConfig: { responseMimeType: "application/json", responseSchema, temperature: 0.1 },
-    }, { route: "interpret-disruption", spendReserveMicroEur: reservation.spendReserveMicroEur, onSpendRecorded: reservation.markSpendRecorded });
+    }, { route: "interpret-disruption", spendReserveMicroEur: reservation.spendReserveMicroEur, userId: guard.userId, onSpendRecorded: reservation.markSpendRecorded });
 
     if (!response.ok) {
       await reservation.refund();
