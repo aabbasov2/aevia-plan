@@ -19,7 +19,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const aiBusy = useAiBusy((s) => s.count > 0);
   const pathname = usePathname();
   const [sidebarHidden, setSidebarHidden] = useState(false);
-  const isMvpRoute = ["/today", "/tasks", "/calendar", "/aevia", "/thoughts", "/projects", "/commitments", "/inbox", "/focus-world", "/membership"].includes(pathname);
+  const isMvpRoute = ["/today", "/plan", "/tasks", "/calendar", "/aevia", "/thoughts", "/projects", "/commitments", "/inbox", "/focus-world", "/membership"].includes(pathname);
 
   useEffect(() => {
     setSidebarHidden(window.localStorage.getItem(SIDEBAR_VISIBILITY_KEY) === "true");

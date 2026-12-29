@@ -7,7 +7,7 @@ import { format } from "date-fns";
 import { useStore } from "@/lib/store";
 import { RailPill } from "./RailPill";
 
-export function SidebarSearch({ compact = false }: { compact?: boolean } = {}) {
+export function SidebarSearch({ compact = false, variant }: { compact?: boolean; variant?: "panel" } = {}) {
   const tasks = useStore((state) => state.tasks);
   const events = useStore((state) => state.events);
   const [query, setQuery] = useState("");
@@ -37,7 +37,7 @@ export function SidebarSearch({ compact = false }: { compact?: boolean } = {}) {
   }, []);
 
   if (compact && !open) return <button type="button" aria-label="Search tasks and calendar" onClick={() => { setOpen(true); window.setTimeout(() => inputRef.current?.focus(), 0); }} className="rail-pill text-fg-muted"><RailPill label="Search"><Search size={18} /></RailPill></button>;
-  return <div className={compact ? "absolute left-[84px] top-[104px] z-50 w-[320px] max-w-[calc(100vw-100px)]" : "relative mx-3 mb-4"}>
+  return <div className={variant === "panel" ? "relative" : compact ? "absolute left-[84px] top-[104px] z-50 w-[320px] max-w-[calc(100vw-100px)]" : "relative mx-3 mb-4"}>
     <div className="flex h-10 items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] px-3 shadow-xl focus-within:border-[var(--ring)]">
       <Search size={14} className="shrink-0 text-fg-muted" />
       <input ref={inputRef} value={query} onChange={(event) => { setQuery(event.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => window.setTimeout(() => setOpen(false), 150)} className="min-w-0 flex-1 bg-transparent text-[11px] text-fg outline-none placeholder:text-fg-muted" placeholder="Search anything…" aria-label="Search tasks and calendar" />

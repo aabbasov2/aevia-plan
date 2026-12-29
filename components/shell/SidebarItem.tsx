@@ -12,11 +12,13 @@ type Props = {
   label: string;
   mobile?: boolean;
   rail?: boolean;
+  /** Override active state (e.g. Plan covers /plan, /tasks and /calendar). */
+  active?: boolean;
 };
 
-export function SidebarItem({ href, icon, label, mobile = false, rail = false }: Props) {
+export function SidebarItem({ href, icon, label, mobile = false, rail = false, active: activeOverride }: Props) {
   const pathname = usePathname();
-  const active = pathname === href || (href !== "/" && pathname?.startsWith(href));
+  const active = activeOverride ?? (pathname === href || (href !== "/" && pathname?.startsWith(href)));
   return (
     <Link
       href={href}
