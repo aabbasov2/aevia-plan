@@ -37,7 +37,7 @@ export async function updateSession(request: NextRequest) {
 
   if (claims && (pathname === "/" || pathname === "/signin" || pathname === "/signup" || pathname === "/forgot-password")) {
     const home = request.nextUrl.clone();
-    home.pathname = pathname === "/" ? "/today" : safeNext;
+    home.pathname = pathname === "/" ? "/today" : pathname === "/signup" && safeNext === "/today" ? "/onboarding" : safeNext;
     home.search = "";
     return copyCookies(response, NextResponse.redirect(home));
   }

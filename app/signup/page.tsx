@@ -67,7 +67,7 @@ export default function SignUpPage() {
       await new Promise((resolve) => window.setTimeout(resolve, AUTH_SUCCESS_MS));
       markAuthReveal();
     }
-    router.replace(params.next === "/today" ? "/onboarding" : params.next);
+    router.replace(!params.next || params.next === "/today" ? "/onboarding" : params.next);
     router.refresh();
   }
 
@@ -92,7 +92,7 @@ export default function SignUpPage() {
         email: trimmed,
         password,
         options: {
-          emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(params.next)}`,
+          emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(params.next === "/today" ? "/onboarding" : params.next)}`,
           ...(readIntent() ? { data: { first_intent: readIntent() } } : {}),
           ...(captchaToken ? { captchaToken } : {}),
         },
@@ -100,6 +100,10 @@ export default function SignUpPage() {
       if (error) {
         setCaptchaReset((n) => n + 1); // token is single-use; get a fresh one
         setFormError(mapAuthError(error, "We couldn’t create your account. Check your details and try again."));
+        return;
+      }
+      if (!data.session && data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+        setFormError("This email already has an Aevia account. Sign in below, or use Forgot password — no new code was sent.");
         return;
       }
       if (data.session) {
@@ -232,7 +236,7 @@ export default function SignUpPage() {
       <div className="mt-8">
         {authConfigured ? (
           <>
-            <GoogleButton next={params.next} onError={setFormError} />
+            <GoogleButton next={params.next === "/today" ? "/onboarding" : params.next} onError={setFormError} />
             <form className="flex flex-col gap-4" onSubmit={submit} aria-busy={busy} noValidate>
               <EmailField id="signup-email" value={email} onChange={setEmail} error={emailError} />
               <PasswordField

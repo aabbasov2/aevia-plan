@@ -53,9 +53,9 @@
 }
 
 .light {
-  --bg: #f7f4ee;
-  --surface: #ffffff;
-  --surface-2: #fbf8f2;
+  --bg: #e8e0d2;
+  --surface: #f2ebdf;
+  --surface-2: #ece3d4;
   --border: rgba(11, 11, 13, 0.08);
   --border-strong: rgba(11, 11, 13, 0.14);
   --fg: #1a1a1f;
@@ -79,7 +79,7 @@
   --event-shadow: 0 4px 14px rgba(76, 60, 32, 0.1);
   --calendar-shadow: 0 18px 50px rgba(76, 60, 32, 0.09);
 
-  --block-1: #ede3cf;
+  --block-1: #ddd0b8;
   --block-2: #dfe6d6;
   --block-3: #e6d8e0;
   --block-4: #d5dde6;

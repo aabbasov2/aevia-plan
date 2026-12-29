@@ -8,6 +8,7 @@ export async function POST() {
   try {
     const connection = await getGoogleConnection(user.id);
     let googleRevoked = true;
+    let removedSynced = 0;
     if (connection) {
       googleRevoked = false;
       try {
@@ -24,10 +25,14 @@ export async function POST() {
           googleRevoked = body?.error === "invalid_token";
         }
       } catch { googleRevoked = false; }
-      const { error } = await createGoogleAdminClient().from("google_calendar_connections").delete().eq("user_id", user.id);
+      const admin = createGoogleAdminClient();
+      const { error } = await admin.from("google_calendar_connections").delete().eq("user_id", user.id);
       if (error) throw error;
+      const { data: removed, error: removeError } = await admin.from("calendar_events").delete().eq("user_id", user.id).not("data->>googleEventId", "is", null).select("id");
+      if (removeError) throw removeError;
+      removedSynced = removed?.length ?? 0;
     }
-    return NextResponse.json({ disconnected: true, googleRevoked });
+    return NextResponse.json({ disconnected: true, googleRevoked, removedSynced });
   } catch {
     return NextResponse.json({ error: "Google Calendar could not be disconnected right now." }, { status: 503 });
   }

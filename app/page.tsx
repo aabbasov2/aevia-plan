@@ -38,9 +38,9 @@ export default function HomePage() {
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
             <Link href="/signup" className="btn btn-gold h-12 px-5 text-[14px]">Start planning</Link>
-            <Link href="/signin" className="btn h-12 px-5 text-[14px]">I already have an account</Link>
+            <Link href="/trial" className="btn h-12 px-5 text-[14px]">Test how it works</Link>
           </div>
-          <p className="mt-4 text-[12px] text-fg-subtle">No card required to create an account.</p>
+          <p className="mt-4 text-[12px] text-fg-subtle">No card required. Try the planner first, no account needed.</p>
         </div>
 
         <div className="card-raised relative p-5 shadow-elev sm:p-6" aria-label="Example Aevia day plan">

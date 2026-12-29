@@ -52,9 +52,16 @@ export function buildPlan(
     end: addMinutes(new Date(occurrence.end), preferences.bufferMinutes),
   }));
   const win = effectiveWindow(preferences);
-  if (preferences.lunchEnabled !== false && preferences.lunchDurationMinutes > 0) {
+  if (preferences.lunchEnabled !== false && preferences.lunchMode !== "off" && preferences.lunchDurationMinutes > 0) {
     for (let day = 0; day < 5; day += 1) {
-      const lunchStart = addMinutes(startOfDay(addDays(ws, day)), preferences.lunchStartMinutes);
+      const dayStart = startOfDay(addDays(ws, day));
+      const hasLunchEvent = events.some((e) => e.kind === "lunch" && !e.cancelled && startOfDay(new Date(e.start)).getTime() === dayStart.getTime());
+      if (hasLunchEvent) continue; // placed lunch already occupies capacity
+      // Fixed: block exact time. Flexible: reserve the duration at the end of
+      // the lunch window so tasks cannot eat lunch, but can use 13:00 itself.
+      const startMin = preferences.lunchMode === "fixed" ? preferences.lunchStartMinutes
+        : (preferences.lunchWindowEndMinutes ?? 15 * 60) - preferences.lunchDurationMinutes;
+      const lunchStart = addMinutes(dayStart, startMin);
       occupied.push({ start: lunchStart, end: addMinutes(lunchStart, preferences.lunchDurationMinutes) });
     }
   }

@@ -10,6 +10,7 @@ export const PUBLIC_ROUTES = new Set([
   "/for-working-students",
   "/pricing",
   "/capacity-checker",
+  "/trial",
   "/compare",
   "/et",
   "/robots.txt",

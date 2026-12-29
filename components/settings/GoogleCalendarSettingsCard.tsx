@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { CalendarDays, Check, ExternalLink, LoaderCircle, Unlink } from "lucide-react";
+import { useStore } from "@/lib/store";
 
 type Status = { configured: boolean; connected: boolean; email?: string | null };
 
@@ -31,15 +32,16 @@ export function GoogleCalendarSettingsCard() {
   }, []);
 
   async function disconnect() {
-    if (!window.confirm("Disconnect Google Calendar from Aevia? Your Aevia calendar items will stay in Aevia.")) return;
+    if (!window.confirm("Disconnect Google Calendar? Synced Google items will be removed from Aevia. Items you created only in Aevia stay.")) return;
     setBusy(true);
     setNotice(null);
     try {
       const response = await fetch("/api/google-calendar/disconnect", { method: "POST" });
       const data = await response.json().catch(() => null);
       if (!response.ok) throw new Error(data?.error || "Google Calendar could not be disconnected.");
+      useStore.setState((s) => ({ events: s.events.filter((e) => !e.googleEventId) }));
       setStatus((current) => current ? { ...current, connected: false, email: null } : current);
-      setNotice(data?.googleRevoked === false ? { kind: "error", text: "Disconnected in Aevia, but Google access could not be revoked automatically. Remove Aevia at myaccount.google.com/permissions." } : { kind: "success", text: "Google Calendar disconnected." });
+      setNotice(data?.googleRevoked === false ? { kind: "error", text: "Disconnected in Aevia, but Google access could not be revoked automatically. Remove Aevia at myaccount.google.com/permissions." } : { kind: "success", text: `Google Calendar disconnected. ${data?.removedSynced ?? 0} synced item(s) removed from Aevia.` });
     } catch (error) {
       setNotice({ kind: "error", text: error instanceof Error ? error.message : "Google Calendar could not be disconnected." });
     } finally {

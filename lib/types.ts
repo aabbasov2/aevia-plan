@@ -97,6 +97,9 @@ export type PlannerPreferences = {
   lunchDurationMinutes: number;
   timezone?: string;
   lunchEnabled?: boolean;
+  lunchMode?: "flexible" | "fixed" | "off";
+  lunchWindowStartMinutes?: number;
+  lunchWindowEndMinutes?: number;
   sleepStartMinutes?: number;
   sleepEndMinutes?: number;
   capacitySetAt?: string;

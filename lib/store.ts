@@ -229,8 +229,9 @@ function nearestAvailableLunchStart(
 ): Date | null {
   const dayStart = new Date(day);
   dayStart.setHours(0, 0, 0, 0);
-  const workStart = new Date(dayStart.getTime() + preferences.workStartMinutes * 60_000);
-  const workEnd = new Date(dayStart.getTime() + preferences.workEndMinutes * 60_000);
+  const flexible = preferences.lunchMode !== "fixed";
+  const workStart = new Date(dayStart.getTime() + (flexible ? preferences.lunchWindowStartMinutes ?? 11*60+30 : preferences.workStartMinutes) * 60_000);
+  const workEnd = new Date(dayStart.getTime() + (flexible ? preferences.lunchWindowEndMinutes ?? 15*60 : preferences.workEndMinutes) * 60_000);
   const durationMs = preferences.lunchDurationMinutes * 60_000;
   const isAvailable = (start: Date) => {
     const end = new Date(start.getTime() + durationMs);
@@ -573,7 +574,7 @@ export const useStore = create<State>()(persist((set, get) => ({
       const lunchChanged =
         preferences.lunchStartMinutes !== s.plannerPreferences.lunchStartMinutes ||
         preferences.lunchDurationMinutes !== s.plannerPreferences.lunchDurationMinutes ||
-        preferences.lunchEnabled !== s.plannerPreferences.lunchEnabled;
+        preferences.lunchEnabled !== s.plannerPreferences.lunchEnabled || preferences.lunchMode !== s.plannerPreferences.lunchMode || preferences.lunchWindowStartMinutes !== s.plannerPreferences.lunchWindowStartMinutes || preferences.lunchWindowEndMinutes !== s.plannerPreferences.lunchWindowEndMinutes;
       return {
         plannerPreferences: preferences,
         events: lunchChanged
@@ -583,7 +584,7 @@ export const useStore = create<State>()(persist((set, get) => ({
     }),
 
   ensureLunchEvents: (baseWeekMs) => {
-    if (get().plannerPreferences.lunchEnabled === false) {
+    if (get().plannerPreferences.lunchEnabled === false || get().plannerPreferences.lunchMode === "off") {
       set((s) => ({ events: s.events.filter((event) => event.kind !== "lunch") }));
       return false;
     }
@@ -643,7 +644,7 @@ export const useStore = create<State>()(persist((set, get) => ({
           continue;
         }
         if (existingLunch) {
-          if (new Date(existingLunch.start).getTime() !== lunchStart.getTime()) {
+          if (existingLunch.origin !== "user" && new Date(existingLunch.start).getTime() !== lunchStart.getTime()) {
             movedLunches.set(id, lunchStart.toISOString());
           }
         } else {
@@ -656,7 +657,7 @@ export const useStore = create<State>()(persist((set, get) => ({
             origin: "aevia",
             project: "personal",
             colorIndex: 1,
-            locked: true,
+            locked: s.plannerPreferences.lunchMode === "fixed",
           });
         }
       }

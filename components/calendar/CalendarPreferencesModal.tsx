@@ -41,13 +41,8 @@ export function CalendarPreferencesModal({
       setMessage("Workday end must be later than its start.");
       return;
     }
-    if (
-      draft.lunchStartMinutes < draft.workStartMinutes ||
-      draft.lunchStartMinutes + draft.lunchDurationMinutes > draft.workEndMinutes
-    ) {
-      setMessage("Lunch needs to fit inside your working hours.");
-      return;
-    }
+    if ((draft.lunchMode??"flexible")==="flexible" && ((draft.lunchWindowEndMinutes??900)-(draft.lunchWindowStartMinutes??690) < draft.lunchDurationMinutes)) { setMessage("Lunch window must be at least as long as lunch."); return; }
+    if (draft.lunchMode==="fixed" && (draft.lunchStartMinutes < draft.workStartMinutes || draft.lunchStartMinutes + draft.lunchDurationMinutes > draft.workEndMinutes)) { setMessage("Fixed lunch needs to fit inside your working hours."); return; }
     updatePlannerPreferences(draft);
     ensureLunchEvents(weekStartMs);
     if (weekStartMs === planningWeekStart(new Date()).getTime()) planWeek(weekStartMs);
@@ -99,9 +94,10 @@ export function CalendarPreferencesModal({
           </div>
 
           <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
-            <div className="mb-3 wordmark text-[10px] text-fg-muted">PREFERRED LUNCH</div>
+            <div className="mb-3 wordmark text-[10px] text-fg-muted">LUNCH — FLEXIBLE BY DEFAULT</div>
+            <div className="mb-3 flex flex-wrap gap-2">{(["flexible","fixed","off"] as const).map(m=><button key={m} className={`chip cursor-pointer px-3 py-1.5 capitalize ${(draft.lunchMode??"flexible")===m?"border-[var(--gold)] bg-[var(--gold-soft)] text-fg":"hover:text-fg"}`} onClick={()=>setDraft({...draft,lunchMode:m,lunchEnabled:m!=="off"})}>{m==="off"?"No lunch block":m}</button>)}</div>
             <div className="grid grid-cols-2 gap-3">
-              <TimeField label="Starts" value={draft.lunchStartMinutes} onChange={(value) => setDraft({ ...draft, lunchStartMinutes: value })} />
+              {(draft.lunchMode??"flexible")==="flexible" ? <><TimeField label="Earliest" value={draft.lunchWindowStartMinutes??690} onChange={(value)=>setDraft({...draft,lunchWindowStartMinutes:value})} /><TimeField label="Latest end" value={draft.lunchWindowEndMinutes??900} onChange={(value)=>setDraft({...draft,lunchWindowEndMinutes:value})} /></> : <TimeField label="Starts" value={draft.lunchStartMinutes} onChange={(value) => setDraft({ ...draft, lunchStartMinutes: value })} />}
               <label>
                 <span className="mb-1.5 block text-[11px] text-fg-muted">Duration</span>
                 <select
@@ -113,7 +109,7 @@ export function CalendarPreferencesModal({
                 </select>
               </label>
             </div>
-            <p className="mt-3 meta">Lunch appears as a calendar event Monday–Friday. Drag it whenever a day needs a different time.</p>
+            <p className="mt-3 meta">Flexible: Aevia finds a real gap inside your lunch window each day and moves it around shifts/meetings. Dragging it pins that day. Fixed keeps one time.</p>
           </div>
         </div>
 
