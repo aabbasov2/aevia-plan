@@ -1,9 +1,9 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-// Stripe TEST-mode scaffolding. Hard gate: only sk_test_/rk_test_ keys are
-// accepted, and BILLING_TEST_MODE must be explicitly "true". A live key can
-// never activate this code path — going live is a deliberate future change
-// gated on OÜ + Wise contract + VAT/OSS (Maya pack 2026-12-29).
+// Stripe billing. Explicit mode gate: BILLING_TEST_MODE=true accepts only
+// sk_test_/rk_test_ keys; BILLING_TEST_MODE=false (live, Aziz go-ahead
+// 2026-12-29, FIE route) accepts only sk_live_/rk_live_ keys. A mismatched
+// key/mode pair never activates billing.
 export type BillingPlanChoice = "plus_yearly" | "plus_monthly" | "student";
 
 /** Parse a checkout choice; legacy "plus" means Plus yearly. */
@@ -15,6 +15,7 @@ export function parseBillingPlanChoice(value: unknown): BillingPlanChoice | null
 }
 
 export type StripeBillingConfig = {
+  mode: "test" | "live";
   secretKey: string;
   webhookSecret: string;
   pricePlusYearly: string;
@@ -24,12 +25,14 @@ export type StripeBillingConfig = {
   appUrl: string;
 };
 
-export function stripeTestConfig(
+export function stripeConfig(
   env: Record<string, string | undefined> = process.env,
 ): StripeBillingConfig | null {
-  if (env.BILLING_TEST_MODE !== "true") return null;
+  const mode = env.BILLING_TEST_MODE === "true" ? "test"
+    : env.BILLING_TEST_MODE === "false" ? "live" : null;
+  if (!mode) return null;
   const secretKey = env.STRIPE_SECRET_KEY ?? "";
-  if (!/^(sk|rk)_test_/.test(secretKey)) return null;
+  if (!new RegExp(`^(sk|rk)_${mode}_`).test(secretKey)) return null;
   const webhookSecret = env.STRIPE_WEBHOOK_SECRET ?? "";
   const pricePlusYearly = env.STRIPE_PRICE_PLUS_YEARLY ?? "";
   const pricePlusMonthlyRaw = env.STRIPE_PRICE_PLUS_MONTHLY ?? "";
@@ -40,7 +43,7 @@ export function stripeTestConfig(
   // monthly option, never the already-wired yearly/student checkout.
   const pricePlusMonthly = pricePlusMonthlyRaw.startsWith("price_") ? pricePlusMonthlyRaw : null;
   const appUrl = (env.NEXT_PUBLIC_APP_URL ?? "https://aeviaplan.com").replace(/\/$/, "");
-  return { secretKey, webhookSecret, pricePlusYearly, pricePlusMonthly, priceStudentSemester, appUrl };
+  return { mode, secretKey, webhookSecret, pricePlusYearly, pricePlusMonthly, priceStudentSemester, appUrl };
 }
 
 /**
@@ -224,3 +227,6 @@ export function proportionateRefundCents(
   const fraction = Math.min(1, usedDays / periodDays);
   return Math.max(0, Math.round(totalCents * (1 - fraction)));
 }
+
+/** Back-compat alias; mode is decided by env + key prefix, not the name. */
+export const stripeTestConfig = stripeConfig;

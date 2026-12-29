@@ -3,7 +3,7 @@ import { requireApiUser } from "@/lib/api-guard";
 import { createClient } from "@/lib/supabase/server";
 import { checkoutParams, parseBillingPlanChoice, stripeApi, stripeTestConfig } from "@/lib/stripe-billing";
 
-// TEST mode only (see lib/stripe-billing.ts). 503 until Aziz wires test keys.
+// Explicit test/live mode gate (see lib/stripe-billing.ts).
 export async function POST(request: Request) {
   const guard = await requireApiUser(request, "billing-checkout", 10);
   if (guard.response) return guard.response;
@@ -36,16 +36,24 @@ export async function POST(request: Request) {
   if (choice === "student") {
     const { data: verification } = await supabase
       .from("student_verifications")
-      .select("status,expires_at")
+      .select("status,expires_at,free_semester_ends_at")
       .eq("user_id", guard.userId!)
       .maybeSingle();
     const verified =
       verification?.status === "verified" &&
       (!verification.expires_at || Date.parse(verification.expires_at) > Date.now());
+    const freeSemesterActive = verified &&
+      (!verification?.free_semester_ends_at || Date.parse(verification.free_semester_ends_at) > Date.now());
     if (!verified) {
       return NextResponse.json(
         { error: "Verify your university email first — your first semester is free." },
         { status: 403 },
+      );
+    }
+    if (freeSemesterActive) {
+      return NextResponse.json(
+        { error: "Your free student semester is still active — no payment needed yet." },
+        { status: 409 },
       );
     }
   }
@@ -66,7 +74,7 @@ export async function POST(request: Request) {
       checkoutParams(config, choice, guard.userId!, billing?.stripe_customer_id ?? null, user.email),
       `checkout-${guard.userId}-${choice}-${Math.floor(Date.now() / 60000)}`,
     );
-    return NextResponse.json({ url: session.url, testMode: true });
+    return NextResponse.json({ url: session.url, mode: config.mode });
   } catch (error) {
     console.error("billing checkout failed", error instanceof Error ? error.message : error);
     return NextResponse.json({ error: "Checkout is unavailable right now." }, { status: 502 });

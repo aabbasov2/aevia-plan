@@ -95,7 +95,7 @@ async function resolveUserPlan(
         .maybeSingle(),
       supabase
         .from("student_verifications")
-        .select("status,expires_at")
+        .select("status,expires_at,free_semester_ends_at")
         .eq("user_id", userId)
         .maybeSingle(),
     ]);
@@ -108,6 +108,7 @@ async function resolveUserPlan(
       currentPeriodEnd: billing.data?.current_period_end,
       studentVerified: student.data?.status === "verified",
       studentExpiresAt: student.data?.expires_at,
+      studentFreeUntil: student.data?.free_semester_ends_at,
     });
   } catch {
     return "free";

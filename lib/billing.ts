@@ -27,11 +27,15 @@ export const PLANS = {
 export type PlanId = keyof typeof PLANS;
 
 export function billingConfigured() {
-  // TEST-mode gate mirrors lib/stripe-billing.ts (kept dependency-free here
-  // because this module is imported client-side too).
+  // Mode gate mirrors lib/stripe-billing.ts (kept dependency-free here
+  // because this module is imported client-side too). Test mode requires a
+  // test key; live mode (BILLING_TEST_MODE=false) requires a live key.
+  const key = process.env.STRIPE_SECRET_KEY ?? "";
+  const modeOk = process.env.BILLING_TEST_MODE === "true"
+    ? /^(sk|rk)_test_/.test(key)
+    : process.env.BILLING_TEST_MODE === "false" && /^(sk|rk)_live_/.test(key);
   return (
-    process.env.BILLING_TEST_MODE === "true" &&
-    /^(sk|rk)_test_/.test(process.env.STRIPE_SECRET_KEY ?? "") &&
+    modeOk &&
     Boolean(
       process.env.STRIPE_PRICE_PLUS_YEARLY &&
         process.env.STRIPE_PRICE_PLUS_MONTHLY &&
@@ -43,9 +47,11 @@ export function billingConfigured() {
 export function isUniversityEmail(email: string) {
   const domain = email.trim().toLowerCase().split("@")[1] || "";
   return (
-    /(^|\.)(edu|ac\.[a-z]{2})$/.test(domain) ||
-    /(taltech|ut|tlu|ttu|tktk|euas|emu)\.ee$/.test(domain) ||
-    /university|hochschule|universitaet/.test(domain)
+    /(^|\.)(edu|ac\.[a-z]{2}|edu\.[a-z]{2}|ac\.[a-z]{2}\.[a-z]{2})$/.test(domain) ||
+    domain.endsWith(".university") ||
+    /(taltech|ut|tlu|ttu|tktk|euas|emu|ebs|artun|euroakadeemia)\.ee$/.test(domain) ||
+    /(^|\.)(uni|fh|hs|tu|th)-[a-z0-9-]+\.(de|at|ch)$/.test(domain) ||
+    /university|hochschule|universitaet|universiteit|universite|universidad|universita|yliopisto|universitet/.test(domain)
   );
 }
 
@@ -60,6 +66,8 @@ export type PlanSignals = {
   studentVerified?: boolean;
   /** student_verifications.expires_at (ISO) */
   studentExpiresAt?: string | null;
+  /** student_verifications.free_semester_ends_at (ISO); null = legacy row */
+  studentFreeUntil?: string | null;
 };
 
 const ACTIVE_BILLING_STATUSES = new Set(["active", "trialing"]);
@@ -82,6 +90,13 @@ export function resolvePlanId(signals: PlanSignals, now = new Date()): PlanId {
     notExpired(signals.currentPeriodEnd, now);
   if (billingActive && signals.billingPlan === "plus") return "plus";
   if (billingActive && signals.billingPlan === "student") return "student";
-  if (signals.studentVerified && notExpired(signals.studentExpiresAt, now)) return "student";
+  if (
+    signals.studentVerified &&
+    notExpired(signals.studentExpiresAt, now) &&
+    // Free semester is 6 months; verification itself lasts 12 so the paid
+    // semester can be bought after the free one ends. Legacy rows without
+    // a free-semester stamp keep the old expiry-only behaviour.
+    (!signals.studentFreeUntil || notExpired(signals.studentFreeUntil, now))
+  ) return "student";
   return "free";
 }

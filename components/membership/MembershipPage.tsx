@@ -1,19 +1,21 @@
 "use client";
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import { AeviaArc } from "@/components/brand/AeviaArc";
 import { Odometer } from "@/components/ui/transitions";
 
-type Status={testModeEnabled:boolean;plusMonthlyEnabled?:boolean;plan:string;effectivePlan:string;planName:string;status:string;currentPeriodEnd:string|null;hasBillingAccount:boolean;studentVerified:boolean;studentExpiresAt:string|null;studentPaid:boolean;billingInterval:string|null;memberSince:string|null;aiUsed:number|null;aiCap:number;aiLeft:number|null;dailyUsed:number|null;dailySubCap:number;resetAt:string;withdrawalEligible:boolean;withdrawalDeadline:string|null;withdrawalDaysLeft:number};
+type Status={billingEnabled?:boolean;testModeEnabled:boolean;studentFreeUntil?:string|null;studentFreeActive?:boolean;studentCanPay?:boolean;studentEmail?:string|null;plusMonthlyEnabled?:boolean;plan:string;effectivePlan:string;planName:string;status:string;currentPeriodEnd:string|null;hasBillingAccount:boolean;studentVerified:boolean;studentExpiresAt:string|null;studentPaid:boolean;billingInterval:string|null;memberSince:string|null;aiUsed:number|null;aiCap:number;aiLeft:number|null;dailyUsed:number|null;dailySubCap:number;resetAt:string;withdrawalEligible:boolean;withdrawalDeadline:string|null;withdrawalDaysLeft:number};
 const fmt=(iso:string|null)=>iso?new Date(iso).toLocaleDateString("en-GB",{day:"numeric",month:"long",year:"numeric"}):null;
 
 export function MembershipPage(){
  const [s,setS]=useState<Status|null>(null); const [interval,setInterval]=useState<"month"|"year">("year");
  const [ack,setAck]=useState(false); const [busy,setBusy]=useState<string|null>(null); const [msg,setMsg]=useState<string|null>(null);
- useEffect(()=>{fetch("/api/billing/status").then(r=>r.json()).then(setS).catch(()=>setMsg("Membership status is unavailable right now."))},[]);
+ const [uniEmail,setUniEmail]=useState(""); const [uniCode,setUniCode]=useState(""); const [codeSent,setCodeSent]=useState(false);
+ const refresh=()=>fetch("/api/billing/status").then(r=>r.json()).then(setS).catch(()=>setMsg("Membership status is unavailable right now."));
+ useEffect(()=>{refresh()},[]);
+ async function verify(action:"start"|"confirm"){setBusy("verify");setMsg(null);try{const r=await fetch("/api/student/verification",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(action==="start"?{action,email:uniEmail}:{action,code:uniCode})});const d=await r.json() as {sent?:boolean;verified?:boolean;error?:string};if(d.sent){setCodeSent(true);setMsg(`Code sent to ${uniEmail.trim().toLowerCase()}. Enter it below within 15 minutes.`)}else if(d.verified){setCodeSent(false);setUniCode("");setMsg("Student status verified — your first semester is free.");refresh()}else setMsg(d.error??"Student verification is unavailable right now.")}catch{setMsg("Student verification is unavailable right now.")}finally{setBusy(null)}}
  async function go(path:string,body:Record<string,string|boolean>={},key=path){setBusy(key);setMsg(null);try{const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});const d=await r.json() as {url?:string;error?:string;withdrawn?:boolean;refundCents?:number};if(d.url)window.location.assign(d.url);else if(d.withdrawn){setMsg(`Withdrawn. Refund of €${((d.refundCents??0)/100).toFixed(2)} is on its way.`);fetch("/api/billing/status").then(r=>r.json()).then(setS)}else setMsg(d.error??"Billing is unavailable right now.")}catch{setMsg("Billing is unavailable right now.")}finally{setBusy(null)}}
- const enabled=Boolean(s?.testModeEnabled); const paid=s&&s.effectivePlan!=="free";
- const next=s?.effectivePlan==="student"&&!s.studentPaid?`Free semester until ${fmt(s.studentExpiresAt)??"verification expiry"}. No card is charged automatically.`
+ const enabled=Boolean(s?.billingEnabled??s?.testModeEnabled); const paid=s&&s.effectivePlan!=="free";
+ const next=s?.effectivePlan==="student"&&!s.studentPaid?`Free semester until ${fmt(s.studentFreeUntil??s.studentExpiresAt)??"verification expiry"}. No card is charged automatically.`
   :s?.status==="past_due"?"Payment failed. Update your card in billing to keep Plus."
   :s?.status==="canceled"?`Access ended${s.currentPeriodEnd?` ${fmt(s.currentPeriodEnd)}`:""}. Your data stays in Aevia.`
   :paid?`${s?.billingInterval==="semester"?"Semester ends":s?.billingInterval==="month"?"Renews monthly":"Renews yearly"}${s?.currentPeriodEnd?` on ${fmt(s.currentPeriodEnd)}`:""}.`
@@ -43,9 +45,21 @@ export function MembershipPage(){
      <Row title="Aevia Plus" text="300 fair-use AI actions a month. Promo code field is in Stripe Checkout; LAUNCH30 takes 30% off the first Plus payment." price={interval==="month"?"€9 / month":"€84 / year"} sub={interval==="month"?"€9 charged today, renews monthly":"€84 charged today, renews yearly"}>
       <button className="btn btn-gold h-11 px-5" disabled={!enabled||!ack||busy!==null||(interval==="month"&&!s?.plusMonthlyEnabled)} onClick={()=>go("/api/billing/checkout",{plan:interval==="month"?"plus_monthly":"plus_yearly",withdrawalAcknowledged:true},"plus")}>{busy==="plus"?"Opening…":"Upgrade to Plus"}</button>
      </Row></>}
-    <Row title="Student" text={s?.studentPaid?`Paid semester until ${fmt(s.currentPeriodEnd)}. It will not auto-renew; choose again next semester.`:"First semester free after verification. Then €24 a semester, never auto-charged — you choose each semester."} price={s?.studentPaid?"€24 / semester":"€0 first semester"} sub="150 AI actions a month">
-     {s?.studentVerified&&!s.studentPaid?<button className="btn h-11 px-5" disabled={!enabled||!ack||busy!==null} onClick={()=>go("/api/billing/checkout",{plan:"student",withdrawalAcknowledged:true},"student")}>{busy==="student"?"Opening…":"Pay €24 semester"}</button>
-     :!s?.studentPaid?<Link className="btn h-11 px-5" href="/onboarding">Verify student status</Link>:null}
+    <Row title="Student" text={s?.studentPaid?`Paid semester until ${fmt(s.currentPeriodEnd)}. It will not auto-renew; choose again next semester.`:s?.studentFreeActive?`Verified${s.studentEmail?` with ${s.studentEmail}`:""}. Free semester until ${fmt(s.studentFreeUntil??s.studentExpiresAt)}. Then €24 a semester, never auto-charged.`:s?.studentCanPay?"Verified. Your free semester has ended — pay €24 for the next semester, never auto-charged.":"First semester free after verification. Then €24 a semester, never auto-charged — you choose each semester."} price={s?.studentPaid||s?.studentCanPay?"€24 / semester":"€0 first semester"} sub="150 AI actions a month">
+     {s?.studentCanPay?<button className="btn h-11 px-5" disabled={!enabled||!ack||busy!==null} onClick={()=>go("/api/billing/checkout",{plan:"student",withdrawalAcknowledged:true},"student")}>{busy==="student"?"Opening…":"Pay €24 semester"}</button>
+     :s?.studentFreeActive||s?.studentPaid?null
+     :<div className="flex flex-col items-stretch gap-2 sm:items-end">
+       {!codeSent?<>
+         <label className="sr-only" htmlFor="uni-email">University email</label>
+         <input id="uni-email" type="email" autoComplete="email" placeholder="you@university.edu" value={uniEmail} onChange={e=>setUniEmail(e.target.value)} className="h-11 w-[260px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-[13px] text-fg"/>
+         <button className="btn h-11 px-5" disabled={busy!==null||!uniEmail.trim()} onClick={()=>verify("start")}>{busy==="verify"?"Sending…":"Email me a code"}</button>
+       </>:<>
+         <label className="sr-only" htmlFor="uni-code">Verification code</label>
+         <input id="uni-code" inputMode="numeric" autoComplete="one-time-code" placeholder="6-digit code" value={uniCode} onChange={e=>setUniCode(e.target.value.replace(/\D/g,"").slice(0,6))} className="h-11 w-[260px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-[13px] tracking-[0.3em] text-fg"/>
+         <button className="btn btn-gold h-11 px-5" disabled={busy!==null||uniCode.length!==6} onClick={()=>verify("confirm")}>{busy==="verify"?"Checking…":"Verify student status"}</button>
+         <button type="button" className="text-[12px] text-fg-muted underline" disabled={busy!==null} onClick={()=>verify("start")}>Resend code</button>
+       </>}
+     </div>}
     </Row>
     {s?.hasBillingAccount&&<Row title="Billing and cancellation" text="Card, invoices and cancelling renewal live in the Stripe customer portal. Cancelling stops future renewal; access continues to the period end." price="" sub="">
       <button className="btn h-11 px-5" disabled={!enabled||busy!==null} onClick={()=>go("/api/billing/portal",{},"portal")}>{busy==="portal"?"Opening…":"Manage billing"}</button></Row>}

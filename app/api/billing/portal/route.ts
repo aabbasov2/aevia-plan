@@ -25,7 +25,7 @@ export async function POST(request: Request) {
       customer: billing.stripe_customer_id,
       return_url: `${config.appUrl}/membership`,
     });
-    return NextResponse.json({ url: session.url, testMode: true });
+    return NextResponse.json({ url: session.url, mode: config.mode });
   } catch (error) {
     console.error("billing portal failed", error instanceof Error ? error.message : error);
     return NextResponse.json({ error: "Billing portal is unavailable right now." }, { status: 502 });

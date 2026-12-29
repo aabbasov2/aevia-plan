@@ -11,11 +11,11 @@ export async function GET(request: Request) {
   const supabase = await createClient();
   const [{ data: billing }, { data: student }, { data: profile }] = await Promise.all([
     supabase.from("billing_customers").select("plan,status,current_period_start,current_period_end,last_paid_at,stripe_customer_id,created_at").eq("user_id", guard.userId!).maybeSingle(),
-    supabase.from("student_verifications").select("status,expires_at").eq("user_id", guard.userId!).maybeSingle(),
+    supabase.from("student_verifications").select("status,expires_at,free_semester_ends_at,university_email").eq("user_id", guard.userId!).maybeSingle(),
     supabase.from("profiles").select("created_at").eq("id", guard.userId!).maybeSingle(),
   ]);
   const now = new Date();
-  const state = membershipState({ billingPlan: billing?.plan, billingStatus: billing?.status, currentPeriodStart: billing?.current_period_start, currentPeriodEnd: billing?.current_period_end, lastPaidAt: billing?.last_paid_at, studentVerified: student?.status === "verified", studentExpiresAt: student?.expires_at }, now);
+  const state = membershipState({ billingPlan: billing?.plan, billingStatus: billing?.status, currentPeriodStart: billing?.current_period_start, currentPeriodEnd: billing?.current_period_end, lastPaidAt: billing?.last_paid_at, studentVerified: student?.status === "verified", studentExpiresAt: student?.expires_at, studentFreeUntil: student?.free_semester_ends_at }, now);
   let aiUsed: number | null = null; let dailyUsed: number | null = null;
   try {
     const store = counterStore();
@@ -27,11 +27,11 @@ export async function GET(request: Request) {
   } catch { aiUsed = null; dailyUsed = null; }
   const config = stripeTestConfig();
   return NextResponse.json({
-    testModeEnabled: Boolean(config), plusMonthlyEnabled: Boolean(config?.pricePlusMonthly),
+    billingEnabled: Boolean(config), billingMode: config?.mode ?? null, testModeEnabled: Boolean(config), plusMonthlyEnabled: Boolean(config?.pricePlusMonthly),
     plan: billing?.plan ?? "free", effectivePlan: state.effectivePlan, planName: state.planName,
     status: billing?.status ?? "none", currentPeriodEnd: billing?.current_period_end ?? null,
     hasBillingAccount: Boolean(billing?.stripe_customer_id), studentVerified: student?.status === "verified",
-    studentExpiresAt: student?.expires_at ?? null, studentPaid: state.studentPaid,
+    studentExpiresAt: student?.expires_at ?? null, studentFreeUntil: student?.free_semester_ends_at ?? null, studentFreeActive: state.studentFreeActive, studentCanPay: state.studentCanPay, studentEmail: student?.university_email ?? null, studentPaid: state.studentPaid,
     billingInterval: state.billingInterval, memberSince: profile?.created_at ?? billing?.created_at ?? null,
     aiUsed, aiCap: state.aiCap, aiLeft: usageSummary(aiUsed, state.aiCap)?.left ?? null,
     dailyUsed, dailySubCap: state.dailySubCap,

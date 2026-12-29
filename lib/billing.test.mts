@@ -46,6 +46,14 @@ test("resolvePlanId trusts only active server-side records, defaults Free", () =
     "free",
   );
   assert.equal(resolvePlanId({ studentVerified: true }, now), "student");
+  // Free semester over but verification still valid: Free until paid.
+  assert.equal(
+    resolvePlanId(
+      { studentVerified: true, studentExpiresAt: "2027-12-01T00:00:00Z", studentFreeUntil: "2026-12-01T00:00:00Z" },
+      now,
+    ),
+    "free",
+  );
   assert.equal(
     resolvePlanId(
       { studentVerified: true, studentExpiresAt: "2026-01-01T00:00:00Z" },
@@ -72,7 +80,7 @@ const testEnv = {
   STRIPE_PRICE_STUDENT_SEMESTER: "price_student",
 };
 
-test("stripe config is test-key-only and explicitly gated", () => {
+test("stripe config requires explicit mode matching the key prefix", () => {
   assert.ok(stripeTestConfig(testEnv));
   assert.equal(stripeTestConfig(testEnv)?.pricePlusMonthly, "price_plus_monthly");
   // Monthly env is additive: missing/invalid disables only monthly.
@@ -85,6 +93,11 @@ test("stripe config is test-key-only and explicitly gated", () => {
   );
   assert.equal(stripeTestConfig({ ...testEnv, STRIPE_SECRET_KEY: "sk_live_dummy" }), null);
   assert.equal(stripeTestConfig({ ...testEnv, BILLING_TEST_MODE: undefined }), null);
+  // Live: BILLING_TEST_MODE=false + live restricted key activates; a test
+  // key in live mode (or live key in test mode, above) never does.
+  const live = stripeTestConfig({ ...testEnv, BILLING_TEST_MODE: "false", STRIPE_SECRET_KEY: "rk_live_dummy" });
+  assert.equal(live?.mode, "live");
+  assert.equal(stripeTestConfig({ ...testEnv, BILLING_TEST_MODE: "false" }), null);
   assert.equal(stripeTestConfig({ ...testEnv, STRIPE_WEBHOOK_SECRET: "" }), null);
 });
 
