@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { requireAiUser } from "@/lib/api-guard";
+import { reserveAiCall } from "@/lib/ai-quota";
 import { generateGroqContent } from "@/lib/groq";
 
 export const maxDuration = 30;
@@ -19,8 +21,10 @@ const responseSchema = {
 } as const;
 
 export async function POST(request: Request) {
+  const guard = await requireAiUser(request);
+  if (guard.response) return guard.response;
   if (!process.env.GROQ_API_KEY) {
-    return NextResponse.json({ error: "Groq is not configured. Add GROQ_API_KEY to your environment and restart Aevia." }, { status: 503 });
+    return NextResponse.json({ error: "Aevia AI is temporarily unavailable. Please try again later." }, { status: 503 });
   }
 
   let body: {
@@ -47,9 +51,37 @@ export async function POST(request: Request) {
   const workEndTime = typeof body.workEndTime === "string" && /^\d{2}:\d{2}$/.test(body.workEndTime)
     ? body.workEndTime
     : "18:00";
+  const cleanText = (value: unknown, max: number) => typeof value === "string" ? value.trim().slice(0, max) : "";
   const events = Array.isArray(body.events)
-    ? body.events.filter((event) => event && typeof event === "object").slice(0, 100)
+    ? body.events.slice(0, 100).flatMap((item) => {
+        if (!item || typeof item !== "object") return [];
+        const event = item as Record<string, unknown>;
+        const id = cleanText(event.id, 80);
+        const title = cleanText(event.title, 180);
+        if (!id || !title) return [];
+        return [{
+          id,
+          title,
+          start: cleanText(event.start, 40),
+          durationMinutes: Math.min(Math.max(Number(event.durationMinutes) || 0, 0), 1440),
+          kind: cleanText(event.kind, 24),
+        }];
+      })
     : [];
+
+  // Reserve tier quota + check spend ceiling only now, so validation
+  // errors and deterministic shortcuts never consume AI allowance.
+  const reservation = await reserveAiCall({
+    userId: guard.userId,
+    plan: guard.plan,
+    idempotencyKey: request.headers.get("idempotency-key"),
+  });
+  if (!reservation.allowed) {
+    return NextResponse.json(reservation.body, {
+      status: reservation.status,
+      headers: { "Retry-After": String(reservation.retryAfterSeconds) },
+    });
+  }
 
   try {
     const response = await generateGroqContent({
@@ -71,17 +103,18 @@ export async function POST(request: Request) {
         `Calendar events: ${JSON.stringify(events)}`,
       ].join("\n") }] }],
       generationConfig: { responseMimeType: "application/json", responseSchema, temperature: 0.1 },
-    });
+    }, { route: "interpret-disruption", spendReserveMicroEur: reservation.spendReserveMicroEur, onSpendRecorded: reservation.markSpendRecorded });
 
     if (!response.ok) {
+      await reservation.refund();
       const errorBody = await response.json().catch(() => null);
       console.error("Groq disruption interpretation failed", response.status, errorBody?.error?.code ?? "unknown");
-      return NextResponse.json({ error: "Aevia couldn't interpret that change. Check the Groq API key and try again." }, { status: 502 });
+      return NextResponse.json({ error: "Aevia couldn't interpret that change. Please try again." }, { status: 502 });
     }
 
     const payload = await response.json();
     const text = payload.candidates?.[0]?.content?.parts?.map((part: { text?: string }) => part.text ?? "").join("");
-    if (!text) return NextResponse.json({ error: "Groq returned an empty response. Please try again." }, { status: 502 });
+    if (!text) return NextResponse.json({ error: "Aevia AI returned an empty response. Please try again." }, { status: 502 });
     const parsed = JSON.parse(text);
     if (![
       "unavailable_window",
@@ -115,7 +148,8 @@ export async function POST(request: Request) {
       clarification: parsed.clarification.trim().slice(0, 240),
     });
   } catch (error) {
+    await reservation.refund();
     console.error("Groq disruption request failed", error instanceof Error ? error.name : "unknown error");
-    return NextResponse.json({ error: "Aevia couldn't reach Groq just now. Please try again." }, { status: 502 });
+    return NextResponse.json({ error: "Aevia AI couldn't be reached just now. Please try again." }, { status: 502 });
   }
 }

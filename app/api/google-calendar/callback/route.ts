@@ -52,9 +52,13 @@ export async function GET(request: NextRequest) {
     });
     const tokens = await tokenResponse.json().catch(() => null);
     if (!tokenResponse.ok || typeof tokens?.access_token !== "string") return finish(request, "error");
+    // Partial consent: user may untick the calendar scope. Without it the
+    // connection would fail every sync, so refuse and say so.
+    const grantedScopes = typeof tokens.scope === "string" ? tokens.scope.split(" ") : [];
+    if (!grantedScopes.includes("https://www.googleapis.com/auth/calendar.events.owned")) return finish(request, "scope_denied");
 
     const existing = await getGoogleConnection(user.id);
-    const refreshToken = typeof tokens.refresh_token === "string" ? tokens.refresh_token : existing && decryptGoogleToken(existing.refresh_token_ciphertext);
+    const refreshToken = typeof tokens.refresh_token === "string" ? tokens.refresh_token : existing && decryptGoogleToken(existing.refresh_token_ciphertext, user.id);
     if (!refreshToken) return finish(request, "error");
 
     const identityResponse = await fetch("https://www.googleapis.com/oauth2/v2/userinfo", {
@@ -68,8 +72,8 @@ export async function GET(request: NextRequest) {
     const { error } = await db.from("google_calendar_connections").upsert({
       user_id: user.id,
       google_email: identity.email,
-      refresh_token_ciphertext: encryptGoogleToken(refreshToken),
-      token_scope: typeof tokens.scope === "string" ? tokens.scope : "openid email https://www.googleapis.com/auth/calendar.events",
+      refresh_token_ciphertext: encryptGoogleToken(refreshToken, user.id),
+      token_scope: typeof tokens.scope === "string" ? tokens.scope : "openid email https://www.googleapis.com/auth/calendar.events.owned",
       updated_at: new Date().toISOString(),
     });
     if (error) throw error;

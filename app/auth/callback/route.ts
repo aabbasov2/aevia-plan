@@ -9,7 +9,11 @@ export async function GET(request: NextRequest) {
     try {
       const supabase = await createClient();
       const { error } = await supabase.auth.exchangeCodeForSession(code);
-      if (!error) return NextResponse.redirect(new URL(next, request.url));
+      if (!error) {
+        const response = NextResponse.redirect(new URL(next, request.url));
+        response.cookies.set("aevia-auth-reveal", "1", { path: "/", maxAge: 30, sameSite: "lax" });
+        return response;
+      }
     } catch {
       // Fall through to the generic sign-in error below.
     }

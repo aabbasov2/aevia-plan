@@ -3,6 +3,7 @@
 import { useStore } from "@/lib/store";
 import { projectList, PROJECTS } from "@/lib/projects";
 import type { ProjectKey } from "@/lib/types";
+import Link from "next/link";
 import { Plus } from "lucide-react";
 import { humanDuration } from "@/lib/time";
 
@@ -19,18 +20,19 @@ export default function ProjectsPage() {
   });
 
   return (
-    <div className="mx-auto max-w-[1240px] px-10 py-14 fade-in">
+    <div className="mx-auto max-w-[1240px] px-4 py-8 fade-in sm:px-6 sm:py-10 lg:px-10 lg:py-14">
       <div className="flex items-end justify-between">
         <div>
           <div className="wordmark text-[11px] text-fg-muted">PROJECTS</div>
           <h1 className="display mt-2 text-fg">Where your time goes.</h1>
+          <p className="mt-2 text-[13px] text-fg-muted">Fixed life areas — every task belongs to one, so the week stays balanced.</p>
         </div>
-        <button className="btn">
-          <Plus size={14} /> New project
-        </button>
+        <Link href="/tasks" className="btn">
+          <Plus size={14} /> Add a task
+        </Link>
       </div>
 
-      <div className="mt-10 grid grid-cols-2 gap-4">
+      <div className="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-2">
         {byProject.map(({ key, items, totalMin, openCount }) => {
           const p = PROJECTS[key as ProjectKey];
           return (

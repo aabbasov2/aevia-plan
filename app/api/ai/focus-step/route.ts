@@ -1,10 +1,14 @@
 import { NextResponse } from "next/server";
+import { requireAiUser } from "@/lib/api-guard";
+import { reserveAiCall } from "@/lib/ai-quota";
 import { generateGroqContent } from "@/lib/groq";
 
 export const maxDuration = 30;
 
 export async function POST(request: Request) {
-  if (!process.env.GROQ_API_KEY) return NextResponse.json({ error: "Groq is not configured. Add GROQ_API_KEY to .env.local and restart Aevia." }, { status: 503 });
+  const guard = await requireAiUser(request);
+  if (guard.response) return guard.response;
+  if (!process.env.GROQ_API_KEY) return NextResponse.json({ error: "Aevia AI is temporarily unavailable. Please try again later." }, { status: 503 });
 
   let body: { taskTitle?: unknown; taskNotes?: unknown };
   try {
@@ -17,6 +21,20 @@ export async function POST(request: Request) {
   const taskNotes = typeof body.taskNotes === "string" ? body.taskNotes.trim().slice(0, 1200) : "";
   if (!taskTitle) return NextResponse.json({ error: "Choose a task first so Aevia can suggest a relevant step." }, { status: 400 });
 
+  // Reserve tier quota + check spend ceiling only now, so validation
+  // errors and deterministic shortcuts never consume AI allowance.
+  const reservation = await reserveAiCall({
+    userId: guard.userId,
+    plan: guard.plan,
+    idempotencyKey: request.headers.get("idempotency-key"),
+  });
+  if (!reservation.allowed) {
+    return NextResponse.json(reservation.body, {
+      status: reservation.status,
+      headers: { "Retry-After": String(reservation.retryAfterSeconds) },
+    });
+  }
+
   try {
     const response = await generateGroqContent({
       systemInstruction: { parts: [{ text: [
@@ -27,13 +45,14 @@ export async function POST(request: Request) {
       ].join(" ") }] },
       contents: [{ role: "user", parts: [{ text: `Task title: ${taskTitle}\nTask notes: ${taskNotes || "(none provided)"}` }] }],
       generationConfig: { temperature: 0.3, maxOutputTokens: 100 },
-    });
-    if (!response.ok) return NextResponse.json({ error: "Aevia couldn't suggest a first step just now. Your focus session is unchanged." }, { status: 502 });
+    }, { route: "focus-step", spendReserveMicroEur: reservation.spendReserveMicroEur, onSpendRecorded: reservation.markSpendRecorded });
+    if (!response.ok) { await reservation.refund(); return NextResponse.json({ error: "Aevia couldn't suggest a first step just now. Your focus session is unchanged." }, { status: 502 }); }
     const data = await response.json();
     const step = data.candidates?.[0]?.content?.parts?.map((part: { text?: string }) => part.text ?? "").join("").trim();
     if (typeof step !== "string" || !step) return NextResponse.json({ error: "Aevia didn't return a first step. Your focus session is unchanged." }, { status: 502 });
     return NextResponse.json({ step: step.slice(0, 500) });
   } catch {
+    await reservation.refund();
     return NextResponse.json({ error: "Aevia couldn't connect right now. Your focus session is unchanged." }, { status: 502 });
   }
 }

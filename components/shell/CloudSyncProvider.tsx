@@ -7,6 +7,7 @@ import { DEFAULT_PLANNER_PREFERENCES } from "@/lib/preferences";
 import { hasLegacyStoreData, hasScopedStoreData, preserveLegacyStoreForAccount, setStoreAccountScope, useStore } from "@/lib/store";
 import { createClient } from "@/lib/supabase/client";
 import type { FocusArtifactStyle } from "@/lib/types";
+import { isPublicRoute } from "@/lib/public-routes";
 
 const LAST_ACCOUNT_KEY = "aevia-last-synced-account";
 const pendingAccountKey = (userId: string) => `aevia-pending-sync:${userId}`;
@@ -22,6 +23,7 @@ type Workspace = {
   capturedDistractions: unknown[];
   inboxItems: unknown[];
   assistantMessages: Array<{ id: string; role: "user" | "assistant"; content: string; createdAt: number }>;
+  firstPlan?: { status: "pending" | "dismissed" | "done"; step: number; capacitySet: boolean };
 };
 type LoadResult = { revision: number | string; has_workspace: boolean; state: Workspace | null };
 type Phase = "loading" | "ready" | "import" | "error";
@@ -40,7 +42,7 @@ function withTimeout<T>(request: PromiseLike<T>, timeoutMs: number, description:
 
 export function CloudSyncProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const isPublicRoute = pathname === "/signin";
+  const publicRoute = isPublicRoute(pathname);
   const [phase, setPhase] = useState<Phase>("loading");
   const [loadingMessage, setLoadingMessage] = useState("Checking your sign-in…");
   const [syncError, setSyncError] = useState("");
@@ -70,6 +72,7 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const saveCurrentWorkspace = useCallback(async (retry = false) => {
+    try { if (window.localStorage.getItem("aevia-deleting")) return; } catch { /* ignore */ }
     if (!remoteReady.current || !currentUserId.current) return;
     if (blockedByConflict.current && !retry) return;
     if (saving.current) { pending.current = true; return; }
@@ -284,7 +287,7 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
   }, [disposeSync, saveCurrentWorkspace]);
 
   useEffect(() => {
-    if (isPublicRoute) {
+    if (publicRoute) {
       disposeSync();
       setPhase("ready");
       return;
@@ -319,7 +322,7 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
     }
     void start();
     return () => { cancelled = true; disposeSync(); };
-  }, [connectWorkspace, disposeSync, isPublicRoute]);
+  }, [connectWorkspace, disposeSync, publicRoute]);
 
   async function chooseImport(importLocal: boolean) {
     if (!importCandidate) return;
@@ -365,11 +368,11 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
     }
   }
 
-  if (isPublicRoute) return <>{children}</>;
-  if (phase === "loading" || phase === "error") return <main className="flex min-h-screen items-center justify-center px-6"><div className="card w-full max-w-md p-6 text-center">
+  if (publicRoute) return <>{children}</>;
+  if (phase === "loading" || phase === "error") return <main id="main-content" tabIndex={-1} className="flex min-h-screen items-center justify-center px-6"><div className="card w-full max-w-md p-6 text-center">
     {phase === "loading" ? <><LoaderCircle className="mx-auto animate-spin text-gold" size={24} /><p className="mt-4 text-[14px] text-fg">Opening your private plan…</p><p className="mt-2 text-[11px] text-fg-muted">{loadingMessage}</p></> : <><AlertTriangle className="mx-auto text-[#e67b89]" size={24} /><p className="mt-4 text-[14px] text-fg">{syncError || "We couldn’t open your private plan."}</p><div className="mt-5 flex justify-center gap-2"><button type="button" className="btn" onClick={() => window.location.assign("/signin")}>Sign in again</button><button type="button" className="btn btn-gold" onClick={() => window.location.reload()}>Try again</button></div></>}
   </div></main>;
-  if (phase === "import") return <main className="flex min-h-screen items-center justify-center px-6"><section className="card w-full max-w-lg p-6 sm:p-8"><Cloud className="text-gold" size={24} /><h1 className="mt-4 text-[20px] font-medium text-fg">{importMode === "unsynced-conflict" ? "Resolve changes from another device" : importMode === "first-device-merge" ? "Merge this browser with your plan?" : "Bring this browser’s plan?"}</h1><p className="mt-2 text-[13px] leading-6 text-fg-muted">{importMode === "unsynced-conflict" ? "Aevia combined changes that don’t overlap. For items changed in both places, keep the combined plan or use the latest cloud version." : importMode === "first-device-merge" ? `This browser has ${importCandidate?.tasks.length ?? 0} tasks, ${importCandidate?.events.length ?? 0} events, and ${importCandidate?.capturedDistractions.length ?? 0} thoughts saved locally. Your account already has a cloud plan. Merge only if the browser data belongs to this account.` : <>This browser has {importCandidate?.tasks.length ?? 0} tasks, {importCandidate?.events.length ?? 0} events, and {importCandidate?.capturedDistractions.length ?? 0} thoughts saved locally. That older data was not tied to an account. Import it only if it belongs to this account.</>}</p><div className="mt-5 flex flex-wrap gap-2"><button type="button" className="btn btn-gold" onClick={() => void chooseImport(true)}>{importMode === "unsynced-conflict" ? "Keep combined plan" : importMode === "first-device-merge" ? "Merge both plans" : "Import this plan"}</button><button type="button" className="btn" onClick={() => void chooseImport(false)}>{importMode === "unsynced-conflict" || importMode === "first-device-merge" ? "Use cloud plan" : "Start with a clean plan"}</button></div></section></main>;
+  if (phase === "import") return <main id="main-content" tabIndex={-1} className="flex min-h-screen items-center justify-center px-6"><section className="card w-full max-w-lg p-6 sm:p-8"><Cloud className="text-gold" size={24} /><h1 className="mt-4 text-[20px] font-medium text-fg">{importMode === "unsynced-conflict" ? "Resolve changes from another device" : importMode === "first-device-merge" ? "Merge this browser with your plan?" : "Bring this browser’s plan?"}</h1><p className="mt-2 text-[13px] leading-6 text-fg-muted">{importMode === "unsynced-conflict" ? "Aevia combined changes that don’t overlap. For items changed in both places, keep the combined plan or use the latest cloud version." : importMode === "first-device-merge" ? `This browser has ${importCandidate?.tasks.length ?? 0} tasks, ${importCandidate?.events.length ?? 0} events, and ${importCandidate?.capturedDistractions.length ?? 0} thoughts saved locally. Your account already has a cloud plan. Merge only if the browser data belongs to this account.` : <>This browser has {importCandidate?.tasks.length ?? 0} tasks, {importCandidate?.events.length ?? 0} events, and {importCandidate?.capturedDistractions.length ?? 0} thoughts saved locally. That older data was not tied to an account. Import it only if it belongs to this account.</>}</p><div className="mt-5 flex flex-wrap gap-2"><button type="button" className="btn btn-gold" onClick={() => void chooseImport(true)}>{importMode === "unsynced-conflict" ? "Keep combined plan" : importMode === "first-device-merge" ? "Merge both plans" : "Import this plan"}</button><button type="button" className="btn" onClick={() => void chooseImport(false)}>{importMode === "unsynced-conflict" || importMode === "first-device-merge" ? "Use cloud plan" : "Start with a clean plan"}</button></div></section></main>;
 
   return <>{syncError && <div role="status" className="fixed bottom-20 right-4 z-[80] flex max-w-[min(440px,calc(100vw-2rem))] items-start gap-2 rounded-xl border border-amber-300/25 bg-[var(--surface)] px-4 py-3 text-[12px] text-fg shadow-elev md:bottom-4"><AlertTriangle size={15} className="mt-0.5 shrink-0 text-[#dfb45f]" /><span className="flex-1">{syncError}</span>{blockedByConflict.current ? <button className="btn h-7 shrink-0 px-2 text-[10px]" onClick={() => void reloadCloudCopy()}><RefreshCw size={12} />Reload</button> : <button className="btn h-7 shrink-0 px-2 text-[10px]" onClick={() => void saveCurrentWorkspace(true)}><RefreshCw size={12} />Retry</button>}</div>}
     {lastSavedAt && !syncError && <span aria-live="polite" className="fixed bottom-3 right-4 z-20 hidden items-center gap-1.5 text-[10px] text-fg-subtle xl:flex"><CheckCircle2 size={12} className="text-emerald-300" />Saved to your account</span>}
@@ -377,7 +380,7 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
 }
 
 function emptyWorkspace(): Workspace {
-  return { tasks: [], events: [], commitments: [], plannerPreferences: { ...DEFAULT_PLANNER_PREFERENCES, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }, todayBackground: "mountains", focusSession: null, focusHistory: [], focusArtifact: "arc", capturedDistractions: [], inboxItems: [], assistantMessages: [] };
+  return { tasks: [], events: [], commitments: [], plannerPreferences: { ...DEFAULT_PLANNER_PREFERENCES, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }, todayBackground: "mountains", focusSession: null, focusHistory: [], focusArtifact: "arc", capturedDistractions: [], inboxItems: [], assistantMessages: [], firstPlan: { status: "pending", step: 0, capacitySet: false } };
 }
 
 function normalizeWorkspace(workspace: Partial<Workspace> | null): Workspace {
@@ -395,12 +398,13 @@ function normalizeWorkspace(workspace: Partial<Workspace> | null): Workspace {
     capturedDistractions: workspace?.capturedDistractions ?? [],
     inboxItems: workspace?.inboxItems ?? [],
     assistantMessages: workspace?.assistantMessages ?? [],
+    firstPlan: workspace?.firstPlan ?? empty.firstPlan,
   };
 }
 
 function snapshotLocalWorkspace(): Workspace {
   const state = useStore.getState();
-  return { tasks: state.tasks, events: state.events, commitments: state.commitments, plannerPreferences: state.plannerPreferences, todayBackground: state.todayBackground, focusSession: state.focusSession, focusHistory: state.focusHistory, focusArtifact: state.focusArtifact, capturedDistractions: state.capturedDistractions, inboxItems: state.inboxItems, assistantMessages: state.assistantMessages };
+  return { tasks: state.tasks, events: state.events, commitments: state.commitments, plannerPreferences: state.plannerPreferences, todayBackground: state.todayBackground, focusSession: state.focusSession, focusHistory: state.focusHistory, focusArtifact: state.focusArtifact, capturedDistractions: state.capturedDistractions, inboxItems: state.inboxItems, assistantMessages: state.assistantMessages, firstPlan: state.firstPlan };
 }
 
 function hasLocalData(state: Workspace) {
@@ -524,6 +528,7 @@ function applyWorkspace(workspace: Workspace) {
     focusArtifact: workspace.focusArtifact ?? "arc",
     capturedDistractions: workspace.capturedDistractions as never[], inboxItems: workspace.inboxItems as never[],
     assistantMessages: workspace.assistantMessages as never[],
+    firstPlan: workspace.firstPlan ?? { status: "pending", step: 0, capacitySet: false },
     recoveryUndoEvents: null,
   });
 }

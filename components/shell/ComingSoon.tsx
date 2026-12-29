@@ -1,16 +1,15 @@
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
-import { AeviaArc } from "@/components/brand/AeviaArc";
+import { AeviaWordmark } from "@/components/brand/AeviaWordmark";
 
 export function ComingSoon() {
   return (
-    <main className="flex min-h-screen items-center justify-center px-6">
+    <main id="main-content" tabIndex={-1} className="flex min-h-screen items-center justify-center px-6">
       <div className="max-w-md text-center fade-in">
-        <AeviaArc size={52} />
-        <div className="mt-6 wordmark text-[11px] text-fg-muted">AEVIA · MVP</div>
+        <div className="flex justify-center"><AeviaWordmark size="xl" stacked /></div>
         <h1 className="display mt-3 text-fg">Coming soon.</h1>
         <p className="mt-3 text-[15px] leading-6 text-fg-muted">
-          We&apos;re keeping the first version focused on Today, Tasks, and Calendar.
+          The MVP is focused on Today, Tasks, Calendar, Thoughts and Aevia AI.
         </p>
         <Link href="/today" className="btn btn-gold mt-7">
           <ArrowLeft size={14} /> Back to Today

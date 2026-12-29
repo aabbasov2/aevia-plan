@@ -50,7 +50,7 @@ export function MonthCalendarGrid({
       </div>
 
       <div className="grid min-w-[760px] grid-cols-7">
-        {days.map((day, index) => {
+        {days.map((day) => {
           const dayEvents = events
             .filter((event) => isSameDay(new Date(event.start), day))
             .sort(
@@ -104,7 +104,7 @@ export function MonthCalendarGrid({
                         clickEvent.stopPropagation();
                         onEventOpen(event.id);
                       }}
-                      aria-selected={selectedEventIds.has(event.id)}
+                      aria-pressed={selectedEventIds.has(event.id)}
                       title={`${event.cancelled ? "Cancelled · " : ""}${formatHm(startMinutes)} · ${event.title} · Double-click to edit`}
                     >
                       <span className="flex min-w-0 items-center gap-1">

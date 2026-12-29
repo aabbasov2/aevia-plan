@@ -24,6 +24,7 @@ export function GoogleCalendarSettingsCard() {
     if (result === "connected") setNotice({ kind: "success", text: "Google Calendar is connected with event read and write access." });
     if (result === "denied") setNotice({ kind: "error", text: "Google authorization was cancelled." });
     if (result === "not_configured") setNotice({ kind: "error", text: "Google Calendar setup is incomplete. Add the server credentials and database migration first." });
+    if (result === "scope_denied") setNotice({ kind: "error", text: "Calendar access was not granted, so nothing was connected. Connect again and allow calendar access." });
     if (result === "error") setNotice({ kind: "error", text: "Google Calendar could not be connected. Check the OAuth redirect URI and consent screen setup." });
     if (result) window.history.replaceState({}, "", window.location.pathname);
     return () => { active = false; };
@@ -38,7 +39,7 @@ export function GoogleCalendarSettingsCard() {
       const data = await response.json().catch(() => null);
       if (!response.ok) throw new Error(data?.error || "Google Calendar could not be disconnected.");
       setStatus((current) => current ? { ...current, connected: false, email: null } : current);
-      setNotice({ kind: "success", text: "Google Calendar disconnected." });
+      setNotice(data?.googleRevoked === false ? { kind: "error", text: "Disconnected in Aevia, but Google access could not be revoked automatically. Remove Aevia at myaccount.google.com/permissions." } : { kind: "success", text: "Google Calendar disconnected." });
     } catch (error) {
       setNotice({ kind: "error", text: error instanceof Error ? error.message : "Google Calendar could not be disconnected." });
     } finally {

@@ -1,7 +1,7 @@
 "use client";
 
 import { AlertTriangle, Check, Clock } from "lucide-react";
-import { Reveal, useStep } from "../Reveal";
+import { Reveal } from "../Reveal";
 
 const CONSIDERS = [
   "Deadline",
@@ -12,7 +12,6 @@ const CONSIDERS = [
 ];
 
 export function SlidePlanHealth() {
-  const step = useStep();
   return (
     <div className="mx-auto flex h-full w-full max-w-[1440px] flex-col justify-center px-24 py-24">
       <div className="wordmark mb-6 text-[10px] text-fg-subtle">

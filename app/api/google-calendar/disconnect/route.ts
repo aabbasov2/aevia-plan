@@ -7,18 +7,27 @@ export async function POST() {
   if (!googleCalendarIsConfigured()) return NextResponse.json({ error: "Google Calendar is not configured." }, { status: 503 });
   try {
     const connection = await getGoogleConnection(user.id);
+    let googleRevoked = true;
     if (connection) {
-      const token = decryptGoogleToken(connection.refresh_token_ciphertext);
-      await fetch("https://oauth2.googleapis.com/revoke", {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ token }),
-        signal: AbortSignal.timeout(10_000),
-      }).catch(() => undefined);
+      googleRevoked = false;
+      try {
+        const token = decryptGoogleToken(connection.refresh_token_ciphertext, connection.user_id);
+        const res = await fetch("https://oauth2.googleapis.com/revoke", {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ token }),
+          signal: AbortSignal.timeout(10_000),
+        });
+        googleRevoked = res.ok;
+        if (!googleRevoked && res.status === 400) {
+          const body = await res.json().catch(() => null);
+          googleRevoked = body?.error === "invalid_token";
+        }
+      } catch { googleRevoked = false; }
       const { error } = await createGoogleAdminClient().from("google_calendar_connections").delete().eq("user_id", user.id);
       if (error) throw error;
     }
-    return NextResponse.json({ disconnected: true });
+    return NextResponse.json({ disconnected: true, googleRevoked });
   } catch {
     return NextResponse.json({ error: "Google Calendar could not be disconnected right now." }, { status: 503 });
   }

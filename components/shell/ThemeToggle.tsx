@@ -4,6 +4,7 @@ import { useTheme } from "next-themes";
 import { useEffect, useState } from "react";
 import { Moon, Sun } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { IconSwap } from "@/components/ui/transitions";
 
 export function ThemeToggle({ compact = false }: { compact?: boolean }) {
   const { resolvedTheme, setTheme } = useTheme();
@@ -20,7 +21,7 @@ export function ThemeToggle({ compact = false }: { compact?: boolean }) {
       )}
       aria-label="Toggle theme"
     >
-      {isDark ? <Moon size={14} /> : <Sun size={14} />}
+      <IconSwap swapKey={isDark ? "moon" : "sun"}>{isDark ? <Moon size={14} /> : <Sun size={14} />}</IconSwap>
       {!compact && <span>{isDark ? "Dark" : "Light"}</span>}
     </button>
   );

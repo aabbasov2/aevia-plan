@@ -6,7 +6,7 @@ import { CalendarDays, CheckSquare2, Search } from "lucide-react";
 import { format } from "date-fns";
 import { useStore } from "@/lib/store";
 
-export function SidebarSearch() {
+export function SidebarSearch({ compact = false }: { compact?: boolean } = {}) {
   const tasks = useStore((state) => state.tasks);
   const events = useStore((state) => state.events);
   const [query, setQuery] = useState("");
@@ -35,8 +35,9 @@ export function SidebarSearch() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  return <div className="relative mx-3 mb-4">
-    <div className="flex h-10 items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg)]/75 px-3 focus-within:border-[var(--ring)]">
+  if (compact && !open) return <button type="button" aria-label="Search tasks and calendar" title="Search (Ctrl K)" onClick={() => { setOpen(true); window.setTimeout(() => inputRef.current?.focus(), 0); }} className="flex h-11 w-11 items-center justify-center rounded-xl text-fg-muted transition hover:bg-[var(--surface-2)] hover:text-fg"><Search size={18} /></button>;
+  return <div className={compact ? "absolute left-[84px] top-[104px] z-50 w-[320px] max-w-[calc(100vw-100px)]" : "relative mx-3 mb-4"}>
+    <div className="flex h-10 items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] px-3 shadow-xl focus-within:border-[var(--ring)]">
       <Search size={14} className="shrink-0 text-fg-muted" />
       <input ref={inputRef} value={query} onChange={(event) => { setQuery(event.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => window.setTimeout(() => setOpen(false), 150)} className="min-w-0 flex-1 bg-transparent text-[11px] text-fg outline-none placeholder:text-fg-muted" placeholder="Search anything…" aria-label="Search tasks and calendar" />
       <kbd className="hidden rounded bg-[var(--surface-2)] px-1.5 py-0.5 text-[9px] text-fg-subtle lg:inline">⌘ K</kbd>

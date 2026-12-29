@@ -63,8 +63,15 @@ export async function POST(request: Request) {
     if (!connection) return NextResponse.json({ error: "Connect a Google Calendar account first." }, { status: 409 });
     const accessToken = await getGoogleAccessToken(connection);
     const linked: Array<{ aeviaEventId: string; googleEventId: string }> = [];
+    const skipped: string[] = [];
+    const seenGoogleIds = new Set<string>();
 
     for (const event of payload.events) {
+      // Dedupe: same Google event twice in one payload would race itself.
+      if (event.googleEventId) {
+        if (seenGoogleIds.has(event.googleEventId)) { skipped.push(event.id); continue; }
+        seenGoogleIds.add(event.googleEventId);
+      }
       if (!event.googleEventId && event.cancelled) continue;
       const body: Record<string, unknown> = {
         summary: event.title.trim(),
@@ -74,6 +81,16 @@ export async function POST(request: Request) {
       if (event.cancelled) body.status = "cancelled";
       let result: GoogleEvent;
       if (event.googleEventId) {
+        // Ownership verify: if the remote event carries an Aevia id that
+        // is not this event's, never PATCH over it.
+        try {
+          const existing = await googleApiRequest(accessToken, `/calendars/primary/events/${encodeURIComponent(event.googleEventId)}`) as GoogleEvent;
+          const ownerId = existing.extendedProperties?.private?.aeviaEventId;
+          if (ownerId && ownerId !== event.id) { skipped.push(event.id); continue; }
+        } catch (error) {
+          if (!(error instanceof GoogleCalendarApiError) || error.status !== 404) throw error;
+          // Gone remotely: fall through to PATCH handler's recreate path.
+        }
         try {
           result = await googleApiRequest(accessToken, `/calendars/primary/events/${encodeURIComponent(event.googleEventId)}`, {
             method: "PATCH",
@@ -112,7 +129,7 @@ export async function POST(request: Request) {
     } while (pageToken && pulled.length < 10_000);
 
     const events = pulled.map(localEventFromGoogle).filter(Boolean);
-    return NextResponse.json({ events, linked });
+    return NextResponse.json({ events, linked, skipped });
   } catch (error) {
     if (error instanceof Error && error.message.includes("Reconnect your calendar")) {
       return NextResponse.json({ error: "Google authorization expired. Reconnect your calendar." }, { status: 401 });

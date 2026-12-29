@@ -8,6 +8,7 @@ import { humanDeadline, humanDuration } from "@/lib/time";
 import type { Task } from "@/lib/types";
 import { cn } from "@/lib/cn";
 import { useStore } from "@/lib/store";
+import { RingCheckbox } from "@/components/ui/transitions";
 
 function recurrenceLabel(t: Task) {
   switch (t.recurrence.kind) {
@@ -105,7 +106,7 @@ export function TaskCard({ task }: { task: Task }) {
         onClick={() => toggle(task.id)}
         className="btn btn-ghost h-7 shrink-0 rounded-full px-2 text-[11px] sm:px-3"
       >
-        {task.completed ? "Reopen" : "Done"}
+        <RingCheckbox completed={Boolean(task.completed)} size={15} />{task.completed ? "Reopen" : "Done"}
       </button>
     </div>
   );

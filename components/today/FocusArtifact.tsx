@@ -9,14 +9,14 @@ import type { FocusArtifactStyle, Task } from "@/lib/types";
 import { useStore } from "@/lib/store";
 import { artifactMask, artifactReveal, FOCUS_ARTIFACT_MILESTONES } from "@/lib/focus-artifact-progress";
 
-const ARTWORK_WIDTH = 1774;
-const ARTWORK_HEIGHT = 887;
+const ARTWORK_WIDTH = 1600;
+const ARTWORK_HEIGHT = 1000;
 
 const ARTIFACTS: Array<{ id: FocusArtifactStyle; name: string; description: string; motto: string }> = [
-  { id: "arc", name: "Arc", description: "Flowing ribbons shaped by your focus time.", motto: "Make time mean something." },
-  { id: "skyline", name: "Skyline", description: "A personal city built one session at a time.", motto: "Consistent steps create big places." },
-  { id: "terrain", name: "Terrain", description: "A topographic landscape shaped by your focus patterns.", motto: "Discipline shapes a brighter tomorrow." },
-  { id: "orbit", name: "Orbit", description: "A planetary system where every session finds its place.", motto: "Small sessions. A bigger universe." },
+  { id: "arc", name: "Arc", description: "Celestial gold. Sessions raise islands, complete the bridge and light new orbits.", motto: "Make time mean something." },
+  { id: "skyline", name: "Skyline", description: "City at dusk. Sessions switch on towers, trains and river lights.", motto: "Consistent steps create big places." },
+  { id: "terrain", name: "Terrain", description: "Living map. Sessions grow forests, rivers and contour paths across green hills.", motto: "Discipline shapes a brighter tomorrow." },
+  { id: "orbit", name: "Orbit", description: "Deep space. Sessions assemble the station, satellites and planetary ring.", motto: "Small sessions. A bigger universe." },
 ];
 
 function uniqueCompleted(sessions: FocusSession[]) {
@@ -28,16 +28,16 @@ function uniqueCompleted(sessions: FocusSession[]) {
 }
 
 function ArtifactVisual({ style, label, reveal, thumbnail = false }: { style: FocusArtifactStyle; label: string; reveal?: number; thumbnail?: boolean }) {
-  const src = `/focus-artifacts/${style}-scene-${thumbnail ? "thumb" : "hq"}.webp`;
+  const src = `/focus-world-v3/${style}.webp`;
   const width = thumbnail ? 320 : ARTWORK_WIDTH;
-  const height = thumbnail ? 160 : ARTWORK_HEIGHT;
-  return <div className="relative aspect-[2/1] w-full overflow-hidden bg-[#060606]">
+  const height = thumbnail ? 200 : ARTWORK_HEIGHT;
+  return <div className="relative aspect-[8/5] w-full overflow-hidden bg-[#060606]">
     {reveal !== undefined && reveal < 1 && <Image src={src} alt="" aria-hidden="true" width={width} height={height} unoptimized className="absolute inset-0 h-full w-full object-cover opacity-[.22]" />}
     <Image src={src} alt={label} width={width} height={height} unoptimized className="relative block h-full w-full object-cover" style={reveal === undefined ? undefined : { maskImage: artifactMask(reveal) }} />
   </div>;
 }
 
-function downloadRecap(style: FocusArtifactStyle, month: Date, sessions: FocusSession[], focusedHours: string, tasksDone: number, layout: "square" | "portrait") {
+export function downloadFocusRecap(style: FocusArtifactStyle, month: Date, sessions: FocusSession[], focusedHours: string, tasksDone: number, layout: "square" | "portrait") {
   const artifact = ARTIFACTS.find((item) => item.id === style)!;
   const image = new window.Image();
   image.onload = () => {
@@ -131,7 +131,7 @@ function downloadRecap(style: FocusArtifactStyle, month: Date, sessions: FocusSe
       window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
     }, "image/png");
   };
-  image.src = `/focus-artifacts/${style}-scene-hq.png`;
+  image.src = `/focus-world-v3/${style}.webp`;
 }
 
 export function FocusProgressCard({ sessions, tasks }: { sessions: FocusSession[]; tasks: Task[] }) {
@@ -172,7 +172,7 @@ export function FocusProgressCard({ sessions, tasks }: { sessions: FocusSession[
             </div>
           </div>
           <div className="mt-4 grid grid-cols-3 divide-x divide-[var(--border)] rounded-xl border border-[var(--border)] py-3 text-center"><div><p className="font-serif text-2xl text-gold">{focusedHours}h</p><p className="text-[9px] text-fg-muted">Focused</p></div><div><p className="font-serif text-2xl text-gold">{monthSessions.length}</p><p className="text-[9px] text-fg-muted">Sessions</p></div><div><p className="font-serif text-2xl text-gold">{tasksDone}</p><p className="text-[9px] text-fg-muted">Tasks completed</p></div></div>
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3"><p className="text-[10px] text-fg-subtle">{selected.motto}</p><div className="flex flex-wrap gap-2"><a className="btn h-9" href={`/focus-artifacts/${style}-scene-hq.png`} download={`aevia-${style}-artwork.png`}><Download size={14}/> Artwork only</a><button type="button" className="btn h-9 disabled:opacity-40" disabled={!monthSessions.length} onClick={() => downloadRecap(style, month, monthSessions, focusedHours, tasksDone, "square")}><Download size={14}/> Square PNG · 2160px</button><button type="button" className="btn btn-gold h-9 disabled:opacity-40" disabled={!monthSessions.length} onClick={() => downloadRecap(style, month, monthSessions, focusedHours, tasksDone, "portrait")}><Download size={14}/> Portrait PNG · 2700px</button></div></div>
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3"><p className="text-[10px] text-fg-subtle">{selected.motto}</p><div className="flex flex-wrap gap-2"><a className="btn h-9" href={`/focus-world-v3/${style}.webp`} download={`aevia-${style}-artwork.webp`}><Download size={14}/> Artwork only</a><button type="button" className="btn h-9 disabled:opacity-40" disabled={!monthSessions.length} onClick={() => downloadFocusRecap(style, month, monthSessions, focusedHours, tasksDone, "square")}><Download size={14}/> Square PNG · 2160px</button><button type="button" className="btn btn-gold h-9 disabled:opacity-40" disabled={!monthSessions.length} onClick={() => downloadFocusRecap(style, month, monthSessions, focusedHours, tasksDone, "portrait")}><Download size={14}/> Portrait PNG · 2700px</button></div></div>
         </div>
       </section>
     </div>}

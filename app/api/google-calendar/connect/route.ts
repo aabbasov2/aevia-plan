@@ -18,10 +18,9 @@ export async function GET(request: Request) {
     client_id: config.clientId,
     redirect_uri: config.redirectUri,
     response_type: "code",
-    scope: "openid email https://www.googleapis.com/auth/calendar.events",
+    scope: "openid email https://www.googleapis.com/auth/calendar.events.owned", // primary calendar only (decision 2026-12-28)
     access_type: "offline",
     prompt: "consent",
-    include_granted_scopes: "true",
     state,
   }).toString();
   const response = NextResponse.redirect(authorization);

@@ -1,58 +1,223 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Eye, EyeOff, LockKeyhole } from "lucide-react";
-import { AeviaWordmark } from "@/components/brand/AeviaWordmark";
+import {
+  AuthHeading,
+  AuthShell,
+  AuthStep,
+  CodeField,
+  CodeState,
+  EmailField,
+  FormError,
+  GoogleButton,
+  NotConfigured,
+  PasswordField,
+  authConfigured,
+  authHref,
+  isValidEmail,
+  linkClass,
+  mapAuthError,
+  PrimaryButton,
+  useAuthParams,
+  useCooldown,
+  useHeadingFocus,
+  AUTH_SUCCESS_MS,
+  markAuthReveal,
+} from "@/components/auth/AuthShell";
 import { createClient } from "@/lib/supabase/client";
+import { prefersReducedMotion } from "@/components/ui/transitions";
 
 export default function SignInPage() {
   const router = useRouter();
-  const [nextPath, setNextPath] = useState("");
+  const params = useAuthParams();
+  const [step, setStep] = useState<"form" | "code">("form");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [visible, setVisible] = useState(false);
+  const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [configurationMissing, setConfigurationMissing] = useState(!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY);
+  const [signedIn, setSignedIn] = useState(false);
+  const [success, setSuccess] = useState(false);
+  const [emailError, setEmailError] = useState("");
+  const [codeError, setCodeError] = useState("");
+  const [codeState, setCodeState] = useState<CodeState>("idle");
+  const [codeAttempts, setCodeAttempts] = useState(0);
+  const [formError, setFormError] = useState("");
+  const [status, setStatus] = useState("");
+  const cooldown = useCooldown(45);
+  const headingRef = useHeadingFocus(step);
+  const configured = authConfigured && params.configuration !== "missing";
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    setNextPath(params.get("next") ?? "");
-    if (params.get("configuration") === "missing") setConfigurationMissing(true);
-  }, []);
+    if (params.email) setEmail((current) => current || params.email);
+    if (params.error === "confirmation") {
+      setFormError("That confirmation link is invalid or has expired. Sign in, or create an account to get a new code.");
+    }
+  }, [params.email, params.error]);
+
+  async function finishSignIn() {
+    setSignedIn(true);
+    if (!prefersReducedMotion()) {
+      await new Promise((resolve) => window.setTimeout(resolve, 300));
+      setSuccess(true); // Arc legs extend and cover the screen
+      await new Promise((resolve) => window.setTimeout(resolve, AUTH_SUCCESS_MS));
+      markAuthReveal(); // Today opens through the Arc triangle
+    }
+    router.replace(params.next);
+    router.refresh();
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || configurationMissing) return;
+    if (busy) return;
+    const trimmed = email.trim();
+    setEmailError(isValidEmail(trimmed) ? "" : "Enter a valid email address.");
+    if (!isValidEmail(trimmed)) return;
+    if (!password) return setFormError("Enter your password.");
     setBusy(true);
-    setError("");
+    setFormError("");
     try {
-      const supabase = createClient();
-      const { error: authError } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
-      if (authError) {
-        setError("We couldn’t sign you in with those details. Check them and try again.");
+      const { error } = await createClient().auth.signInWithPassword({ email: trimmed, password });
+      if (error) {
+        const message = error.message.toLowerCase();
+        if (message.includes("email not confirmed") || message.includes("not confirmed")) {
+          setStep("code");
+          setStatus("Your email isn’t confirmed yet. Enter the code we sent you, or resend it below.");
+          return;
+        }
+        setFormError(
+          mapAuthError(error, "That email and password don’t match. Try again or reset your password."),
+        );
         return;
       }
-      router.replace(nextPath.startsWith("/") && !nextPath.startsWith("//") ? nextPath : "/today");
-      router.refresh();
+      await finishSignIn();
     } catch {
-      setError("Sign-in is unavailable right now. Please try again in a moment.");
+      setFormError("You appear to be offline, or sign-in is unavailable right now. Try again in a moment.");
     } finally {
       setBusy(false);
     }
   }
 
-  return <main className="flex min-h-screen items-center justify-center px-5 py-12">
-    <section className="card w-full max-w-[420px] p-6 sm:p-8">
-      <AeviaWordmark size="md" />
-      <div className="mt-8 flex items-center gap-3"><span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--gold)]/15 text-gold"><LockKeyhole size={18} /></span><div><h1 className="text-[22px] font-medium text-fg">Sign in</h1><p className="mt-0.5 text-[12px] text-fg-muted">Continue to your Aevia plan.</p></div></div>
-      {configurationMissing ? <p role="alert" className="mt-6 rounded-xl border border-rose-300/20 bg-rose-300/5 p-3.5 text-[13px] leading-5 text-fg-muted">Aevia authentication is not configured yet. Add the Supabase project URL and publishable key to the deployment environment.</p> : <form className="mt-6 space-y-4" onSubmit={submit}>
-        <label className="block text-[12px] font-medium text-fg-muted">Email address<input className="input mt-1.5" type="email" name="email" autoComplete="username" required value={email} onChange={(event) => setEmail(event.target.value)} /></label>
-        <label className="block text-[12px] font-medium text-fg-muted">Password<span className="relative mt-1.5 block"><input className="input pr-11" type={visible ? "text" : "password"} name="password" autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} /><button type="button" className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-fg-subtle hover:text-fg" aria-label={visible ? "Hide password" : "Show password"} onClick={() => setVisible((value) => !value)}>{visible ? <EyeOff size={15} /> : <Eye size={15} />}</button></span></label>
-        {error && <p role="alert" className="rounded-lg border border-rose-300/20 bg-rose-300/5 px-3 py-2.5 text-[12px] text-[#efa2ab]">{error}</p>}
-        <button type="submit" disabled={busy} className="btn btn-gold h-11 w-full justify-center">{busy ? "Signing in…" : "Sign in"}</button>
-      </form>}
-    </section>
-  </main>;
+  async function confirm(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    if (code.length !== 6) return setCodeError("Enter the 6-digit code from your email.");
+    setBusy(true);
+    setCodeState("checking");
+    setCodeError("");
+    setFormError("");
+    try {
+      const { error } = await createClient().auth.verifyOtp({ email: email.trim(), token: code, type: "signup" });
+      if (error) {
+        setCodeAttempts((n) => n + 1);
+        setCodeState("wrong");
+        setCodeError(mapAuthError(error, "That code is wrong or has expired. Check it, or request a new one."));
+        return;
+      }
+      setCodeState("correct"); // digits fold into the gold checkmark
+      if (!prefersReducedMotion()) await new Promise((resolve) => window.setTimeout(resolve, 680));
+      await finishSignIn();
+    } catch {
+      setCodeState("idle");
+      setFormError("You appear to be offline, or confirmation is unavailable right now. Try again in a moment.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function resend() {
+    if (busy || cooldown.remaining > 0) return;
+    setBusy(true);
+    setFormError("");
+    try {
+      const { error } = await createClient().auth.resend({ type: "signup", email: email.trim() });
+      if (error) {
+        setFormError(mapAuthError(error, "We couldn’t resend the code. Try again in a moment."));
+        return;
+      }
+      setStatus("New code sent.");
+      setCodeAttempts(0);
+      setCodeState("idle");
+      setCode("");
+      cooldown.start();
+    } catch {
+      setFormError("You appear to be offline. Check your connection and try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (step === "code") {
+    return (
+      <AuthShell success={success}>
+        <AuthStep stepKey="code">
+        <AuthHeading
+          headingRef={headingRef}
+          title="Check your email"
+          subcopy={`Enter the 6-digit code sent to ${email.trim()} to confirm your account.`}
+        />
+        <form className="mt-8 flex flex-col gap-4" onSubmit={confirm} aria-busy={busy} noValidate>
+          <CodeField id="signin-code" value={code} onChange={(value) => { setCode(value); if (codeState === "wrong") setCodeState("idle"); }} error={codeError} state={codeState} attempts={codeAttempts} />
+          <FormError message={formError} />
+          <p aria-live="polite" className="text-[13px] text-fg-muted">{status}</p>
+          <PrimaryButton busy={busy} busyLabel={codeState === "correct" || signedIn ? "Signed in" : "Checking…"} className="mt-2">Confirm email</PrimaryButton>
+        </form>
+        <div className="mt-4 space-y-3 text-[14px] text-fg-muted">
+          <p>
+            Didn’t get it?{" "}
+            <button type="button" disabled={cooldown.remaining > 0 || busy} onClick={resend} className={`${linkClass} disabled:cursor-not-allowed disabled:text-fg-muted disabled:no-underline`}>
+              {cooldown.remaining > 0 ? `Resend code in ${cooldown.remaining}s` : "Resend code"}
+            </button>
+          </p>
+          <p>
+            <button type="button" onClick={() => setStep("form")} className={linkClass}>Back to sign in</button>
+          </p>
+        </div>
+        </AuthStep>
+      </AuthShell>
+    );
+  }
+
+  return (
+    <AuthShell success={success}>
+      <AuthStep stepKey="form">
+      <AuthHeading headingRef={headingRef} title="Welcome back" subcopy="Your plan is where you left it." />
+      {params.accountDataDeleted === "1" && (
+        <p role="status" className="mt-6 rounded-xl border border-emerald-300/20 bg-emerald-300/5 px-4 py-3 text-[13px] leading-5 text-emerald-200">
+          Your Aevia account and data were deleted.
+          {params.googleRevoked === "0" && " We could not revoke Google Calendar access automatically — remove Aevia at myaccount.google.com/permissions."}
+        </p>
+      )}
+      <div className="mt-8">
+        {configured ? (
+          <>
+            <GoogleButton next={params.next} onError={setFormError} />
+            <form className="flex flex-col gap-4" onSubmit={submit} aria-busy={busy} noValidate>
+              <EmailField id="signin-email" value={email} onChange={setEmail} error={emailError} />
+              <PasswordField
+                id="signin-password"
+                label="Password"
+                value={password}
+                onChange={setPassword}
+                autoComplete="current-password"
+              />
+              <FormError message={formError} />
+              <PrimaryButton busy={busy} busyLabel={signedIn ? "Signed in" : "Signing in…"} className="mt-2">Sign in</PrimaryButton>
+            </form>
+            <p className="mt-5 text-[14px]">
+              <Link href={authHref("/forgot-password", email, params.next)} className={linkClass}>Forgot password?</Link>
+            </p>
+          </>
+        ) : (
+          <NotConfigured />
+        )}
+        <p className="mt-6 text-[14px] text-fg-muted">
+          New to Aevia?{" "}
+          <Link href={authHref("/signup", email, params.next)} className={linkClass}>Create free account</Link>
+        </p>
+      </div>
+      </AuthStep>
+    </AuthShell>
+  );
 }

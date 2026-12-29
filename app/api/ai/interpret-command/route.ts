@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { requireAiUser } from "@/lib/api-guard";
+import { reserveAiCall } from "@/lib/ai-quota";
 import { generateGroqContent } from "@/lib/groq";
 
 export const maxDuration = 30;
@@ -167,7 +169,9 @@ function extractTaskTitle(text: string) {
 }
 
 export async function POST(request: Request) {
-  if (!process.env.GROQ_API_KEY) return NextResponse.json({ error: "Groq is not configured. Add GROQ_API_KEY to .env.local and restart Aevia." }, { status: 503 });
+  const guard = await requireAiUser(request);
+  if (guard.response) return guard.response;
+  if (!process.env.GROQ_API_KEY) return NextResponse.json({ error: "Aevia AI is temporarily unavailable. Please try again later." }, { status: 503 });
 
   let body: { message?: unknown; history?: unknown; context?: unknown; today?: unknown; timeZone?: unknown };
   try {
@@ -218,6 +222,20 @@ export async function POST(request: Request) {
     });
   }
 
+  // Reserve tier quota + check spend ceiling only now, so validation
+  // errors and deterministic shortcuts never consume AI allowance.
+  const reservation = await reserveAiCall({
+    userId: guard.userId,
+    plan: guard.plan,
+    idempotencyKey: request.headers.get("idempotency-key"),
+  });
+  if (!reservation.allowed) {
+    return NextResponse.json(reservation.body, {
+      status: reservation.status,
+      headers: { "Retry-After": String(reservation.retryAfterSeconds) },
+    });
+  }
+
   try {
     const response = await generateGroqContent({
       systemInstruction: { parts: [{ text: [
@@ -240,9 +258,10 @@ export async function POST(request: Request) {
         { role: "user", parts: [{ text: `Current date: ${today}\nTimezone: ${timeZone}\nCurrent task and calendar context (JSON): ${context}\nCurrent request: ${body.message.trim()}` }] },
       ],
       generationConfig: { responseMimeType: "application/json", responseSchema, temperature: 0.45 },
-    });
+    }, { route: "interpret-command", spendReserveMicroEur: reservation.spendReserveMicroEur, onSpendRecorded: reservation.markSpendRecorded });
 
     if (!response.ok) {
+      await reservation.refund();
       const errorBody = await response.json().catch(() => null);
       console.error("Groq command interpretation failed", response.status, errorBody?.error?.code ?? "unknown");
       return NextResponse.json({ error: "Aevia couldn't understand that request just now. Try again." }, { status: 502 });
@@ -295,7 +314,8 @@ export async function POST(request: Request) {
       response: parsed.response.trim().slice(0, 2000),
     });
   } catch (error) {
+    await reservation.refund();
     console.error("Groq command request failed", error instanceof Error ? error.name : "unknown error");
-    return NextResponse.json({ error: "Aevia couldn't reach Groq just now. Please try again." }, { status: 502 });
+    return NextResponse.json({ error: "Aevia AI couldn't be reached just now. Please try again." }, { status: 502 });
   }
 }

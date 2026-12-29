@@ -6,7 +6,10 @@ import { addDays, format, startOfDay } from "date-fns";
 import { AlertTriangle, ArrowUpRight, CalendarDays, Clock3, RotateCcw, Trash2, X } from "lucide-react";
 import { AeviaArc } from "@/components/brand/AeviaArc";
 import { DayRecoveryModal } from "@/components/aevia/DayRecoveryModal";
+import { AiDisclosure } from "@/components/privacy/AiDisclosure";
 import { useStore } from "@/lib/store";
+import { useAiBusy } from "@/lib/ai-busy";
+import { track } from "@/lib/analytics";
 import type { CalendarEvent, ProjectKey, Task } from "@/lib/types";
 import { PROJECTS } from "@/lib/projects";
 import { weekStart } from "@/lib/time";
@@ -231,6 +234,8 @@ export function TodayCommandPanel({ onStartFocus, presentation = "inline" }: { o
     if (unscheduledTaskIds.length) {
       createPlanPreview(planningWeekStart(new Date()), "I noticed some of your tasks still need calendar time. I’ve prepared a schedule preview below; approve it if these blocks work for you.");
     }
+    // createPlanPreview reads current store state; the signature guard prevents repeat previews.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [events, tasks]);
 
   useEffect(() => {
@@ -249,6 +254,7 @@ export function TodayCommandPanel({ onStartFocus, presentation = "inline" }: { o
     setPlanPreview(null);
     appendAssistantMessage({ role: "user", content: message });
     let failed = false;
+    useAiBusy.getState().begin();
     try {
       const now = new Date();
       const response = await fetch("/api/ai/interpret-command", {
@@ -355,6 +361,7 @@ export function TodayCommandPanel({ onStartFocus, presentation = "inline" }: { o
       failed = true;
       addAssistantMessage(error instanceof Error ? error.message : "Aevia couldn't understand that request. Try again.");
     } finally {
+      useAiBusy.getState().end();
       setBusy(false);
       if (arcStateTimer.current !== null) window.clearTimeout(arcStateTimer.current);
       const finalState = failed ? "error" : "finished";
@@ -425,6 +432,7 @@ export function TodayCommandPanel({ onStartFocus, presentation = "inline" }: { o
   }
 
   function acceptActionProposal() {
+    track("ai_proposal_accepted", { surface: "command" });
     if (!actionProposal) return;
     if (actionProposal.type === "task" || actionProposal.type === "task_batch") {
       const deadline = actionProposal.deadlineDate ? new Date(`${actionProposal.deadlineDate}T23:59:59`).toISOString() : undefined;
@@ -495,7 +503,7 @@ export function TodayCommandPanel({ onStartFocus, presentation = "inline" }: { o
 
   if (presentation === "window" && !windowOpen) {
     return <>
-      <button type="button" onClick={() => setWindowOpen(true)} className="fixed bottom-5 right-5 z-40 inline-flex h-12 items-center gap-2.5 rounded-full border border-[#dfc08c]/30 bg-[#171513]/95 px-4 text-[12px] font-medium text-[#f0e6d7] shadow-[0_10px_36px_rgba(0,0,0,.45)] backdrop-blur-xl transition hover:border-[#dfc08c]/60 hover:bg-[#211e19] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#dfc08c]">
+      <button type="button" onClick={() => setWindowOpen(true)} className="fixed bottom-5 right-5 z-40 hidden h-12 md:inline-flex items-center gap-2.5 rounded-full border border-[#dfc08c]/30 bg-[#171513]/95 px-4 text-[12px] font-medium text-[#f0e6d7] shadow-[0_10px_36px_rgba(0,0,0,.45)] backdrop-blur-xl transition hover:border-[#dfc08c]/60 hover:bg-[#211e19] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#dfc08c]">
         <AeviaArc size={22} /> Aevia AI <span className="sr-only">Open assistant window</span>
       </button>
       <DayRecoveryModal open={recoveryOpen} onOpenChange={setRecoveryOpen} initialDescription={recoveryDescription} />
@@ -518,6 +526,7 @@ export function TodayCommandPanel({ onStartFocus, presentation = "inline" }: { o
         {presentation === "window" && <button type="button" onClick={() => setWindowOpen(false)} className="ml-1 inline-flex h-8 w-8 items-center justify-center rounded-full text-white/55 transition hover:bg-white/[0.08] hover:text-white" aria-label="Close Aevia AI"><X size={16} /></button>}
       </div>
       <div className={presentation === "window" ? "flex min-h-0 flex-1 flex-col px-4 pb-4 pt-4 sm:px-5" : "p-5 sm:p-6"}>
+        <AiDisclosure className="mb-4 shrink-0" />
         <div ref={conversationRef} className={presentation === "window" ? "min-h-0 flex-1 space-y-3 overflow-y-auto px-0.5 pb-4" : "max-h-[360px] space-y-3 overflow-y-auto pr-1"} aria-live="polite">
           {messages.length === 0 && <div className="flex min-h-full flex-col justify-center py-5">
             <div className="mx-auto flex max-w-[350px] flex-col items-center text-center">
@@ -546,7 +555,7 @@ export function TodayCommandPanel({ onStartFocus, presentation = "inline" }: { o
                   return overlaps.length ? <div className="rounded-xl border border-[#d77968]/20 bg-[#a54034]/[0.1] px-3 py-2.5 text-[10px] text-[#e6b2a4]"><p>Aevia flagged {overlaps.length} overlap{overlaps.length === 1 ? "" : "s"}. This event will be added at the time you requested.</p>{overlaps.map((overlap) => <p key={overlap.key} className="mt-1.5">{overlap.first.title} / {overlap.second.title} · {format(new Date(overlap.start), "HH:mm")}–{format(new Date(overlap.end), "HH:mm")} · {overlap.recommendation}</p>)}</div> : null;
                 })()}</>}
             </div>
-            <div className="flex justify-end gap-2 border-t border-white/[0.07] px-4 py-3"><button type="button" className="btn h-8 px-3 text-[10px]" onClick={() => setActionProposal(null)}>Dismiss</button><button type="button" className="btn btn-gold h-8 px-3 text-[10px]" onClick={acceptActionProposal}>Accept and add <ArrowUpRight size={12} /></button></div>
+            <div className="flex justify-end gap-2 border-t border-white/[0.07] px-4 py-3"><button type="button" className="btn h-8 px-3 text-[10px]" onClick={() => { track("ai_proposal_rejected", { surface: "command" }); setActionProposal(null); }}>Dismiss</button><button type="button" className="btn btn-gold h-8 px-3 text-[10px]" onClick={acceptActionProposal}>Accept and add <ArrowUpRight size={12} /></button></div>
           </div>}
           {pendingEventPrompts.map(({ type, event, task }) => <div key={`${type}-${event.id}`} className="mx-1 rounded-xl border border-[#e5c58e]/15 bg-[#151519]/90 px-3.5 py-3 text-[12px] leading-5 text-[#e8dfd2]"><div className="flex items-start gap-2"><AeviaArc size={15} className="mt-1" /><p>{type === "focus" ? `Focus block · ${task.title} at ${format(new Date(event.start), "HH:mm")}` : `${task.title} block ended at ${format(new Date(new Date(event.start).getTime() + event.durationMinutes * 60_000), "HH:mm")}`}</p></div><div className="mt-2 flex flex-wrap gap-2 pl-5">{type === "focus" ? <><button type="button" className="btn btn-gold h-7 px-2.5 text-[10px]" onClick={() => { respondToEventPrompt(event.id, "focus", "started"); onStartFocus?.(task.id, event.durationMinutes, event.id); }}>Start focus</button><button type="button" className="btn h-7 px-2.5 text-[10px]" onClick={() => respondToEventPrompt(event.id, "focus", "skipped")}>Not now</button></> : <><button type="button" className="btn btn-gold h-7 px-2.5 text-[10px]" onClick={() => { respondToEventPrompt(event.id, "completion", "done"); toggleComplete(task.id); }}>Yes, mark done</button><button type="button" className="btn h-7 px-2.5 text-[10px]" onClick={() => respondToEventPrompt(event.id, "completion", "not_done")}>Not yet</button></>}</div></div>)}
           {busy && <div className="flex justify-start"><div className="inline-flex items-center gap-2 rounded-xl rounded-tl-sm border border-white/[0.05] bg-[#111216]/90 px-3.5 py-3 text-[11px] text-white/55"><AeviaArc size={18} state="thinking" />Thinking through your schedule…</div></div>}
