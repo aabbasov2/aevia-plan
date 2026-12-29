@@ -27,7 +27,13 @@ export const PLANS = {
 export type PlanId = keyof typeof PLANS;
 
 export function billingConfigured() {
-  return Boolean(process.env.STRIPE_SECRET_KEY && process.env.STRIPE_PRICE_PLUS_YEARLY);
+  // TEST-mode gate mirrors lib/stripe-billing.ts (kept dependency-free here
+  // because this module is imported client-side too).
+  return (
+    process.env.BILLING_TEST_MODE === "true" &&
+    /^(sk|rk)_test_/.test(process.env.STRIPE_SECRET_KEY ?? "") &&
+    Boolean(process.env.STRIPE_PRICE_PLUS_YEARLY && process.env.STRIPE_PRICE_STUDENT_SEMESTER)
+  );
 }
 
 export function isUniversityEmail(email: string) {

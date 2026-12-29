@@ -3,6 +3,7 @@ import { requireApiUser } from "@/lib/api-guard";
 import { createClient } from "@/lib/supabase/server";
 import { createGoogleAdminClient, decryptGoogleToken, getGoogleConnection } from "@/lib/google-calendar-server";
 import { DELETE_TABLES, hasRecentAuth, revokeGoogleToken } from "@/lib/account-delete";
+import { cancelStripeSubscription, stripeTestConfig } from "@/lib/stripe-billing";
 
 // Account deletion (Patch 3A-3C): recent auth required, Google revoke fails
 // closed before any delete, tombstone pauses workspace sync mid-deletion.
@@ -35,6 +36,36 @@ export async function POST(request: Request) {
   const userId = guard.userId!;
   const admin = createGoogleAdminClient();
   try {
+    // Billing first: never delete an account while a paid subscription can
+    // still renew. Fail closed — nothing is deleted if cancellation fails.
+    const { data: billing } = await admin
+      .from("billing_customers")
+      .select("stripe_subscription_id,status")
+      .eq("user_id", userId)
+      .maybeSingle();
+    let subscriptionCanceled = false;
+    if (
+      billing?.stripe_subscription_id &&
+      ["active", "trialing", "past_due"].includes(billing.status ?? "")
+    ) {
+      const config = stripeTestConfig();
+      if (!config) {
+        return NextResponse.json(
+          { error: "Your paid subscription must be canceled before deletion, but billing is unavailable. Contact hello@aeviaplan.com — nothing was deleted." },
+          { status: 503 },
+        );
+      }
+      try {
+        await cancelStripeSubscription(config, billing.stripe_subscription_id);
+        subscriptionCanceled = true;
+      } catch (error) {
+        console.error("account-delete: stripe cancel failed", error instanceof Error ? error.message : error);
+        return NextResponse.json(
+          { error: "Your paid subscription could not be canceled, so nothing was deleted. Try again or contact hello@aeviaplan.com." },
+          { status: 503 },
+        );
+      }
+    }
     // 3A: revoke at Google first. invalid_token counts as revoked; any
     // other failure (5xx, timeout, undecryptable token) must not trap
     // erasure — delete Aevia data anyway and tell the user to remove
@@ -94,6 +125,7 @@ export async function POST(request: Request) {
       tablesCleared,
       googleConnected: Boolean(conn),
       googleRevoked,
+      subscriptionCanceled,
     });
   } catch {
     return NextResponse.json(

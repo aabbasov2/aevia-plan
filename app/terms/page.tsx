@@ -5,7 +5,7 @@ export const metadata: Metadata = { title: "Terms of Service", description: "Ter
 
 export default function TermsPage() {
   return (
-    <LegalPage title="Terms of Service" updated="27 December 2026">
+    <LegalPage title="Terms of Service" updated="29 December 2026">
       <p>These terms govern your use of Aevia, an AI-assisted planning product currently offered as an MVP beta. By creating an account or using Aevia, you agree to these terms and the Privacy Policy.</p>
       <LegalSection title="The beta service">
         <p>Aevia helps you capture tasks, understand capacity, schedule work and recover when plans change. Features may be added, changed or removed during the beta. The service may occasionally be unavailable or produce incorrect suggestions.</p>
@@ -24,7 +24,7 @@ export default function TermsPage() {
         <p>Google Calendar, Supabase, Groq and hosting providers are separate services with their own terms. Aevia is not responsible for outages or changes in those services, but will make reasonable efforts to handle failures gracefully.</p>
       </LegalSection>
       <LegalSection title="Fees">
-        <p>Aevia is free during the beta; no card is required. Planned pricing: Plus €84/year (€7/month billed yearly) or €9/month; Student first semester free, then €24/semester (€4/month), verified by university email re-checked yearly, maximum four years, and never auto-charged after the free semester — you actively choose to continue or move to Free. No charge happens until checkout shows total price including VAT, billing period, renewal and cancellation terms and you confirm. You may cancel in settings; cancellation stops future renewal. Consumer withdrawal rights (14 days where applicable, with proportionate payment for service already used after your express request to start immediately) will be presented at checkout before any paid launch.</p>
+        <p>Aevia is free during the beta; no card is required. Planned pricing: Plus €84/year (€7/month billed yearly) or €9/month; Student first semester free, then €24/semester (€4/month), verified by university email re-checked yearly, maximum four years, and never auto-charged after the free semester — you actively choose to continue or move to Free. No charge happens until checkout shows total price including VAT, billing period, renewal and cancellation terms and you confirm. You may cancel in settings; cancellation stops future renewal. At checkout you expressly request immediate start and acknowledge the withdrawal terms: consumers may withdraw within 14 days of payment in Settings (Plan &amp; billing → Withdraw within 14 days) or by emailing hello@aeviaplan.com; withdrawal cancels the plan immediately and refunds the unused part, with proportionate payment for days already supplied. Deleting your account cancels any active subscription first.</p>
       </LegalSection>
       <LegalSection title="Liability">
         <p>To the extent permitted by law, Aevia is provided “as is” during the beta and is not liable for indirect or consequential losses, missed deadlines, or decisions made from AI suggestions. Nothing in these terms limits liability that cannot legally be limited.</p>

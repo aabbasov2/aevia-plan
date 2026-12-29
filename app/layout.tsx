@@ -6,6 +6,7 @@ import { AppShell } from "@/components/shell/AppShell";
 import { CloudSyncProvider } from "@/components/shell/CloudSyncProvider";
 import { ProfileProvider } from "@/components/shell/ProfileProvider";
 import { AnalyticsConsent } from "@/components/privacy/AnalyticsConsent";
+import { brandJsonLd } from "@/lib/brand-structured-data";
 
 const inter = Inter({
   subsets: ["latin"],
@@ -26,11 +27,7 @@ export const metadata: Metadata = {
   verification: { google: process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION, other: process.env.NEXT_PUBLIC_BING_SITE_VERIFICATION ? { "msvalidate.01": process.env.NEXT_PUBLIC_BING_SITE_VERIFICATION } : {} },
   icons: { icon: [{ url: "/favicon.png", type: "image/png", sizes: "256x256" }], shortcut: "/favicon.png" },
 };
-const jsonLd = { "@context": "https://schema.org", "@graph": [
- { "@type": "Organization", "@id": "https://aeviaplan.com/#organization", name: "Aevia Plan", url: "https://aeviaplan.com/", logo: "https://aeviaplan.com/favicon.png", email: "privacy@aeviaplan.com", address: { "@type": "PostalAddress", addressLocality: "Tallinn", addressCountry: "EE" } },
- { "@type": "WebSite", "@id": "https://aeviaplan.com/#website", name: "Aevia Plan", url: "https://aeviaplan.com/", inLanguage: ["en","et"], publisher: { "@id": "https://aeviaplan.com/#organization" } },
- { "@type": "SoftwareApplication", name: "Aevia Plan", applicationCategory: "ProductivityApplication", operatingSystem: "Web", url: "https://aeviaplan.com/", description: "AI planner and calendar for working students: capacity-aware scheduling around work shifts, classes and deadlines.", offers: [{ "@type": "Offer", name: "Free", price: "0", priceCurrency: "EUR" }, { "@type": "Offer", name: "Plus", price: "84", priceCurrency: "EUR", description: "Per year" }, { "@type": "Offer", name: "Student", price: "24", priceCurrency: "EUR", description: "Per semester after first semester free" }] },
-]};
+const jsonLd = brandJsonLd();
 export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {

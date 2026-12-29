@@ -1,0 +1,67 @@
+import { NextResponse } from "next/server";
+import { requireApiUser } from "@/lib/api-guard";
+import { createClient } from "@/lib/supabase/server";
+import { checkoutParams, stripeApi, stripeTestConfig, type BillingPlanChoice } from "@/lib/stripe-billing";
+
+// TEST mode only (see lib/stripe-billing.ts). 503 until Aziz wires test keys.
+export async function POST(request: Request) {
+  const guard = await requireApiUser(request, "billing-checkout", 10);
+  if (guard.response) return guard.response;
+  const config = stripeTestConfig();
+  if (!config) return NextResponse.json({ error: "Billing is not enabled yet." }, { status: 503 });
+
+  const body = (await request.json().catch(() => ({}))) as { plan?: string; withdrawalAcknowledged?: boolean };
+  const choice: BillingPlanChoice | null =
+    body.plan === "plus" ? "plus" : body.plan === "student" ? "student" : null;
+  if (!choice) return NextResponse.json({ error: "Choose Plus or Student." }, { status: 400 });
+  if (body.withdrawalAcknowledged !== true) {
+    return NextResponse.json(
+      { error: "Confirm immediate start and the 14-day withdrawal terms first." },
+      { status: 400 },
+    );
+  }
+
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user?.email) return NextResponse.json({ error: "Sign in to use Aevia." }, { status: 401 });
+
+  // Student paid semester requires verified student status server-side.
+  if (choice === "student") {
+    const { data: verification } = await supabase
+      .from("student_verifications")
+      .select("status,expires_at")
+      .eq("user_id", guard.userId!)
+      .maybeSingle();
+    const verified =
+      verification?.status === "verified" &&
+      (!verification.expires_at || Date.parse(verification.expires_at) > Date.now());
+    if (!verified) {
+      return NextResponse.json(
+        { error: "Verify your university email first — your first semester is free." },
+        { status: 403 },
+      );
+    }
+  }
+
+  const { data: billing } = await supabase
+    .from("billing_customers")
+    .select("stripe_customer_id,status,plan")
+    .eq("user_id", guard.userId!)
+    .maybeSingle();
+  if (choice === "plus" && billing?.plan === "plus" && billing.status === "active") {
+    return NextResponse.json({ error: "Plus is already active. Manage it in the billing portal." }, { status: 409 });
+  }
+
+  try {
+    const session = await stripeApi<{ url: string }>(
+      config,
+      "checkout/sessions",
+      checkoutParams(config, choice, guard.userId!, billing?.stripe_customer_id ?? null, user.email),
+      `checkout-${guard.userId}-${choice}-${Math.floor(Date.now() / 60000)}`,
+    );
+    return NextResponse.json({ url: session.url, testMode: true });
+  } catch (error) {
+    console.error("billing checkout failed", error instanceof Error ? error.message : error);
+    return NextResponse.json({ error: "Checkout is unavailable right now." }, { status: 502 });
+  }
+}

@@ -1,0 +1,76 @@
+// Brand entity signals for search (Organization / WebSite / SoftwareApplication).
+// sameAs: only profiles Aevia actually owns and controls belong here. As of
+// 2026-12-29 no Aevia brand social profiles are claimed yet (generic "Aevia"
+// handles belong to unrelated products), so this stays empty rather than
+// pointing search engines at someone else's account. Add claimed profile URLs
+// here (Instagram / LinkedIn / etc.) and they flow into Organization + WebSite.
+export const BRAND_SAME_AS: string[] = [];
+
+export const INDEXNOW_KEY = "eb762f464b6a4b3d80761289f0e46838";
+export const INDEXNOW_KEY_PATH = `/${INDEXNOW_KEY}.txt`;
+
+const logo = {
+  "@type": "ImageObject",
+  "@id": "https://aeviaplan.com/#logo",
+  url: "https://aeviaplan.com/favicon.png",
+  contentUrl: "https://aeviaplan.com/favicon.png",
+  width: 256,
+  height: 256,
+  caption: "Aevia Plan logo",
+};
+
+export function brandJsonLd() {
+  const sameAs = BRAND_SAME_AS.length ? { sameAs: [...BRAND_SAME_AS] } : {};
+  return {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "Organization",
+        "@id": "https://aeviaplan.com/#organization",
+        name: "Aevia Plan",
+        alternateName: ["Aevia", "ΛEVIΛ", "aeviaplan.com"],
+        url: "https://aeviaplan.com/",
+        logo,
+        image: { "@id": "https://aeviaplan.com/#logo" },
+        description:
+          "Aevia Plan is an AI planner and calendar for working students: capacity-aware scheduling around work shifts, classes and deadlines, with honest replanning when the day changes.",
+        email: "hello@aeviaplan.com",
+        contactPoint: [
+          { "@type": "ContactPoint", contactType: "customer support", email: "support@aeviaplan.com", availableLanguage: ["en", "et"] },
+          { "@type": "ContactPoint", contactType: "privacy", email: "privacy@aeviaplan.com", availableLanguage: ["en", "et"] },
+        ],
+        address: { "@type": "PostalAddress", addressLocality: "Tallinn", addressCountry: "EE" },
+        founder: { "@type": "Person", name: "Aziz Abbasov" },
+        ...sameAs,
+      },
+      {
+        "@type": "WebSite",
+        "@id": "https://aeviaplan.com/#website",
+        name: "Aevia Plan",
+        alternateName: ["Aevia", "ΛEVIΛ"],
+        url: "https://aeviaplan.com/",
+        description: "AI planner for working students — fit study around work shifts, classes and deadlines.",
+        inLanguage: ["en", "et"],
+        publisher: { "@id": "https://aeviaplan.com/#organization" },
+        ...sameAs,
+      },
+      {
+        "@type": "SoftwareApplication",
+        "@id": "https://aeviaplan.com/#app",
+        name: "Aevia Plan",
+        alternateName: "Aevia",
+        applicationCategory: "ProductivityApplication",
+        operatingSystem: "Web",
+        url: "https://aeviaplan.com/",
+        description:
+          "AI planner and calendar for working students: capacity-aware scheduling around work shifts, classes and deadlines.",
+        publisher: { "@id": "https://aeviaplan.com/#organization" },
+        offers: [
+          { "@type": "Offer", name: "Free", price: "0", priceCurrency: "EUR" },
+          { "@type": "Offer", name: "Plus", price: "84", priceCurrency: "EUR", description: "Per year" },
+          { "@type": "Offer", name: "Student", price: "24", priceCurrency: "EUR", description: "Per semester after first semester free" },
+        ],
+      },
+    ],
+  };
+}
