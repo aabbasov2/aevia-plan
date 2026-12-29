@@ -10,7 +10,8 @@ export default function NotFound() {
         <p className="mt-3 text-[14px] leading-6 text-fg-muted">The link may be old, or the page may have moved.</p>
         <div className="mt-7 flex justify-center gap-2">
           <Link href="/" className="btn">Home</Link>
-          <Link href="/today" className="btn btn-gold">Open Today</Link>
+          <Link href="/pricing" className="btn">Pricing</Link>
+          <Link href="/trial" className="btn btn-gold">Free trial</Link>
         </div>
       </section>
     </main>

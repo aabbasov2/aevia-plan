@@ -16,7 +16,7 @@ const inter = Inter({
 export const metadata: Metadata = {
   metadataBase: new URL("https://aeviaplan.com"),
   title: { default: "Aevia Plan — AI Planner for Working Students", template: "%s — Aevia Plan" },
-  description: "Aevia Plan is an AI planner and calendar for working students in Estonia and Europe. Fit study around work shifts, classes and deadlines with capacity-aware planning and calm replans.",
+  description: "Aevia Plan turns shifts, classes and deadlines into a week that actually fits — and replans when life changes. Free to start, first student semester free.",
   applicationName: "Aevia Plan",
   keywords: ["AI planner for working students","study planner Estonia","calendar planner","schedule study around work shifts","student task planner","Aevia Plan"],
   alternates: { canonical: "/", languages: { en: "/", et: "/et", "x-default": "/" } },
