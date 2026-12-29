@@ -49,7 +49,7 @@ export type AiReservation =
     };
 
 function upgradeUrl() {
-  return process.env.AI_UPGRADE_URL || "/settings/password";
+  return process.env.AI_UPGRADE_URL || "/membership";
 }
 
 function nextMonthStart(now: Date) {

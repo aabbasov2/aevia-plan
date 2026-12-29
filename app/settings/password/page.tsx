@@ -8,7 +8,6 @@ import { createClient } from "@/lib/supabase/client";
 import { useProfile } from "@/components/shell/ProfileProvider";
 import { GoogleCalendarSettingsCard } from "@/components/settings/GoogleCalendarSettingsCard";
 import { PrivacyDataCard } from "@/components/settings/PrivacyDataCard";
-import { BillingCard } from "@/components/settings/BillingCard";
 
 export default function ChangePasswordPage() {
   const { displayName, loading: profileLoading, saveDisplayName } = useProfile();
@@ -80,7 +79,7 @@ export default function ChangePasswordPage() {
           <button type="submit" disabled={nameBusy || profileLoading} className="btn h-9">{nameBusy ? "Saving…" : "Save name"}</button>
         </form>
         <GoogleCalendarSettingsCard />
-        <BillingCard />
+        <Link href="/membership" className="mt-7 flex items-center justify-between rounded-2xl border border-[var(--border)] p-5 text-fg hover:bg-[var(--surface-2)]"><span><span className="block text-[16px] font-medium">Membership</span><span className="mt-1 block text-[12px] text-fg-muted">Plan, AI allowance, billing, cancellation and withdrawal.</span></span><span className="text-gold">Open</span></Link>
         <PrivacyDataCard />
         <div className="my-7 h-px bg-[var(--border)]" />
         <div className="flex items-center gap-3"><span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--gold)]/15 text-gold"><LockKeyhole size={18} /></span><div><h2 className="text-[18px] font-medium text-fg">Change password</h2><p className="mt-0.5 text-[12px] text-fg-muted">Verify your current password to continue.</p></div></div>

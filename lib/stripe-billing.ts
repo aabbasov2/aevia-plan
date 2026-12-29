@@ -73,8 +73,8 @@ export function checkoutParams(
     mode: isPlus ? "subscription" : "payment",
     "line_items[0][price]": price,
     "line_items[0][quantity]": "1",
-    success_url: `${config.appUrl}/settings/password?billing=success`,
-    cancel_url: `${config.appUrl}/settings/password?billing=cancelled`,
+    success_url: `${config.appUrl}/membership?billing=success`,
+    cancel_url: `${config.appUrl}/membership?billing=cancelled`,
     client_reference_id: userId,
     "metadata[user_id]": userId,
     // Entitlement plan stays "plus" for both intervals; choice/interval
@@ -91,7 +91,7 @@ export function checkoutParams(
     // EU consumer withdrawal: express request to start immediately +
     // acknowledgement of proportionate payment, shown at Checkout submit.
     "custom_text[submit][message]":
-      "By paying you ask Aevia to start immediately. You may withdraw within 14 days in Settings; we refund the unused part (proportionate payment for days used).",
+      "By paying you ask Aevia to start immediately. You may withdraw within 14 days on the Membership page; we refund the unused part (proportionate payment for days used).",
     "metadata[withdrawal_acknowledged]": "true",
   };
   if (customerId) {

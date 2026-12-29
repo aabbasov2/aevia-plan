@@ -13,6 +13,7 @@ import {
   Repeat,
   Orbit,
   Inbox,
+  CircleDollarSign,
 } from "lucide-react";
 import { SidebarItem } from "./SidebarItem";
 import { AeviaWordmark } from "@/components/brand/AeviaWordmark";
@@ -76,6 +77,7 @@ export function Sidebar({
             <SidebarItem rail href="/commitments" icon={<Repeat size={19} />} label="Commitments" />
           </nav>
           <div className="flex flex-col items-center gap-2">
+            <SidebarItem rail href="/membership" icon={<CircleDollarSign size={19} />} label="Membership" />
             <ThemeToggle compact />
             <button type="button" className="btn btn-ghost h-9 w-9 p-0 text-fg-muted" onClick={() => onVisibilityChange(true)} aria-label="Hide navigation" title="Hide navigation"><PanelLeftClose size={15} /></button>
             <AccountMenu compact />
@@ -107,6 +109,7 @@ function AccountMenu({ compact = false }: { compact?: boolean }) {
   return <div className="flex items-center justify-between gap-2">
     {!compact && <span className="min-w-0 truncate text-[11px] text-fg-muted" title={email}>{displayName || email}</span>}
     <div className={`flex shrink-0 items-center gap-1 ${compact ? "flex-col" : ""}`}>
+      <Link href="/membership" className="btn btn-ghost h-8 w-8 p-0" aria-label="Membership" title="Membership"><CircleDollarSign size={14} /></Link>
       <Link href="/settings/password" className="btn btn-ghost h-8 w-8 p-0" aria-label="Account settings" title="Account settings"><Settings2 size={14} /></Link>
       <button type="button" className="btn btn-ghost h-8 w-8 p-0" aria-label="Sign out" title="Sign out" onClick={async () => { try { await createClient().auth.signOut(); window.location.assign("/signin"); } catch { window.location.assign("/signin"); } }}><LogOut size={14} /></button>
     </div>

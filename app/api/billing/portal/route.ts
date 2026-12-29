@@ -23,7 +23,7 @@ export async function POST(request: Request) {
   try {
     const session = await stripeApi<{ url: string }>(config, "billing_portal/sessions", {
       customer: billing.stripe_customer_id,
-      return_url: `${config.appUrl}/settings/password`,
+      return_url: `${config.appUrl}/membership`,
     });
     return NextResponse.json({ url: session.url, testMode: true });
   } catch (error) {
