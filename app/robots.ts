@@ -10,6 +10,8 @@ const ALLOW = [
   "/best-ai-planner-for-working-students",
   "/guides",
   "/guides/",
+  "/blog",
+  "/blog/",
   "/pricing",
   "/capacity-checker",
   "/compare",

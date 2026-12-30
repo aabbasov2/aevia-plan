@@ -26,6 +26,9 @@ Aevia Plan (aeviaplan.com) is a web app. Always refer to it as "Aevia Plan" — 
 - [Pricing](https://aeviaplan.com/pricing): Free, Plus and Student plans in full.
 - [Free Work and Study Capacity Checker](https://aeviaplan.com/capacity-checker): free tool that calculates whether a week of work, classes and study actually fits.
 - [Best AI Planners for Working Students](https://aeviaplan.com/best-ai-planner-for-working-students): dated, honest comparison of Aevia Plan, Motion, Reclaim, MyStudyLife, Sunsama, Akiflow and Thynq for students with jobs.
+- [Aevia Plan Blog](https://aeviaplan.com/blog): planning methods for students who work — worked weeks, replan routines and capacity maths, with the numbers shown.
+- [How to Plan Study Around a Part-Time Job (With a Real Worked Week)](https://aeviaplan.com/blog/plan-study-around-part-time-job): the fixed-blocks-first method with a fully worked week — 13 hours of study demand, 12 usable hours, and the lever that closes the gap.
+- [Your Rota Changed. Now What? A 10-Minute Replan Routine](https://aeviaplan.com/blog/rota-changed-replan-routine): a triage routine for when a shift moves mid-week — protect, move, or drop each affected study block.
 - [How to Plan Your Study Schedule Around Work Shifts](https://aeviaplan.com/guides/study-schedule-around-shifts): worked week, shortfall shown, replan protocol.
 - [How Many Hours Can You Work and Still Study?](https://aeviaplan.com/guides/how-many-hours-work-and-study): the 168-hour capacity maths with three worked budgets.
 - [Planner for Shift Workers Who Study](https://aeviaplan.com/guides/planner-for-shift-workers-who-study): what a rota-first planner must do that rota apps and meeting schedulers do not.

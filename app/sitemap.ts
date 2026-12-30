@@ -1,4 +1,5 @@
 import type { MetadataRoute } from "next";
+import { BLOG_POSTS } from "../lib/blog-posts.ts";
 
 // Public marketing routes only — app/admin/pitch routes are auth-gated
 // (APP_ROUTES) and must never appear here.
@@ -14,6 +15,13 @@ export default function sitemap(): MetadataRoute.Sitemap {
       url: `${b}/guides/${g}`,
       changeFrequency: "monthly" as const,
       priority: 0.8,
+    })),
+    { url: `${b}/blog`, changeFrequency: "weekly", priority: 0.8 },
+    ...BLOG_POSTS.map((p) => ({
+      url: `${b}/blog/${p.slug}`,
+      lastModified: new Date(p.dateISO),
+      changeFrequency: "monthly" as const,
+      priority: 0.75,
     })),
     { url: `${b}/capacity-checker`, changeFrequency: "monthly", priority: 0.9 },
     { url: `${b}/trial`, changeFrequency: "monthly", priority: 0.9 },

@@ -10,6 +10,7 @@ export const PUBLIC_ROUTES = new Set([
   "/for-working-students",
   "/best-ai-planner-for-working-students",
   "/guides",
+  "/blog",
   "/pricing",
   "/capacity-checker",
   "/trial",
@@ -25,7 +26,7 @@ export const PUBLIC_ROUTES = new Set([
 ]);
 
 export function isPublicRoute(pathname: string) {
-  return PUBLIC_ROUTES.has(pathname) || pathname.startsWith("/compare/") || pathname.startsWith("/guides/") || pathname === "/auth/callback" || pathname === "/auth/confirm" || pathname === "/api/ai/estimate-task" || pathname === "/api/billing/webhook" || pathname === "/api/analytics/event"; // webhook Stripe-signed; analytics consent+allowlist verified in route
+  return PUBLIC_ROUTES.has(pathname) || pathname.startsWith("/compare/") || pathname.startsWith("/guides/") || pathname.startsWith("/blog/") || pathname === "/auth/callback" || pathname === "/auth/confirm" || pathname === "/api/ai/estimate-task" || pathname === "/api/billing/webhook" || pathname === "/api/analytics/event"; // webhook Stripe-signed; analytics consent+allowlist verified in route
 }
 
 export function safeNextPath(value: string | null | undefined, fallback = "/today") {
