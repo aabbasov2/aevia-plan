@@ -4,7 +4,9 @@ import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, CheckCircle2, Cloud, LoaderCircle, RefreshCw } from "lucide-react";
 import { DEFAULT_PLANNER_PREFERENCES } from "@/lib/preferences";
-import { hasLegacyStoreData, hasScopedStoreData, preserveLegacyStoreForAccount, setStoreAccountScope, useStore } from "@/lib/store";
+import { hasLegacyStoreData, hasQuarantinedCorruptStore, hasScopedStoreData, preserveLegacyStoreForAccount, setStoreAccountScope, useStore } from "@/lib/store";
+import { sanitizeLoadedWorkspaceLists } from "@/lib/task-sanitize";
+import { clearWorkspaceLoaded, markWorkspaceLoaded, syncOwnerMismatch } from "@/lib/account-scope";
 import { createClient } from "@/lib/supabase/client";
 import type { FocusArtifactStyle } from "@/lib/types";
 import { isPublicRoute } from "@/lib/public-routes";
@@ -24,6 +26,11 @@ type Workspace = {
   inboxItems: unknown[];
   assistantMessages: Array<{ id: string; role: "user" | "assistant"; content: string; createdAt: number }>;
   firstPlan?: { status: "pending" | "dismissed" | "done"; step: number; capacitySet: boolean };
+  /** Google tombstones ride in the cloud workspace (migration 006) so a
+   * delete on one device cannot resurrect from another (QA P1 #6). */
+  deletedGoogleEventIds?: string[];
+  onboardingCompleted?: boolean;
+  selectedPlan?: "free" | "student" | "plus";
 };
 type LoadResult = { revision: number | string; has_workspace: boolean; state: Workspace | null };
 type Phase = "loading" | "ready" | "import" | "error";
@@ -57,6 +64,11 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
   const pending = useRef(false);
   const blockedByConflict = useRef(false);
   const currentUserId = useRef("");
+  // Owner of the workspace currently in memory. Distinct from
+  // currentUserId during connect: a stale in-memory workspace from
+  // account A must never be presented/saved as account B's (QA P1 #5).
+  const workspaceOwnerId = useRef("");
+  const ownerGuardFallbackWarned = useRef(false);
   const remoteReady = useRef(false);
   const lastSyncedWorkspace = useRef<Workspace | null>(null);
   const authSubscription = useRef<{ unsubscribe: () => void } | null>(null);
@@ -69,45 +81,103 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
     remoteReady.current = false;
+    clearWorkspaceLoaded();
   }, []);
 
   const saveCurrentWorkspace = useCallback(async (retry = false) => {
     try { if (window.localStorage.getItem("aevia-deleting")) return; } catch { /* ignore */ }
     if (!remoteReady.current || !currentUserId.current) return;
+    if (workspaceOwnerId.current && workspaceOwnerId.current !== currentUserId.current) return;
     if (blockedByConflict.current && !retry) return;
     if (saving.current) { pending.current = true; return; }
     saving.current = true;
     pending.current = false;
+    const ownerId = currentUserId.current;
+    // Cross-tab account switch: the live session may now belong to a
+    // different account than the workspace in memory. Never sync one
+    // account's workspace into another's cloud rows.
+    const { data: sessionData } = await createClient().auth.getSession().catch(() => ({ data: { session: null } }));
+    if (syncOwnerMismatch(ownerId, sessionData.session?.user.id)) {
+      saving.current = false;
+      disposeSync();
+      window.location.reload();
+      return;
+    }
     const state = useStore.getState();
-    const taskIds = new Set(state.tasks.map((task) => task.id));
+    const clean = sanitizeLoadedWorkspaceLists(state);
+    const taskIds = new Set(clean.tasks.map((task) => task.id));
     const focusSessionIds = new Set([...state.focusHistory.map((session) => session.id), ...(state.focusSession ? [state.focusSession.id] : [])]);
     const cleanSessionTask = <T extends { taskId?: string }>(session: T | null): T | null => session
       ? { ...session, taskId: session.taskId && taskIds.has(session.taskId) ? session.taskId : undefined }
       : null;
     const payload: Workspace = {
-      tasks: state.tasks,
-      events: state.events.map((event) => event.taskId && !taskIds.has(event.taskId)
+      tasks: clean.tasks,
+      events: clean.events.map((event) => event.taskId && !taskIds.has(event.taskId)
         ? { ...event, taskId: undefined }
         : event),
-      commitments: state.commitments,
+      commitments: clean.commitments,
       plannerPreferences: { ...state.plannerPreferences, timezone: state.plannerPreferences.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone },
       todayBackground: state.todayBackground,
       focusSession: cleanSessionTask(state.focusSession),
       focusHistory: state.focusHistory.map((session) => cleanSessionTask(session)!),
       focusArtifact: state.focusArtifact,
-      capturedDistractions: state.capturedDistractions.map((thought) => ({
+      capturedDistractions: (clean.capturedDistractions as typeof state.capturedDistractions).map((thought) => ({
         ...thought,
         sessionId: thought.sessionId && focusSessionIds.has(thought.sessionId) ? thought.sessionId : undefined,
       })),
-      inboxItems: state.inboxItems,
-      assistantMessages: state.assistantMessages,
+      inboxItems: clean.inboxItems,
+      assistantMessages: clean.assistantMessages,
+      firstPlan: state.firstPlan,
+      deletedGoogleEventIds: state.deletedGoogleEventIds,
+      onboardingCompleted: state.onboardingCompleted,
+      selectedPlan: state.selectedPlan,
     };
     setSyncError("");
+    // Owner recheck immediately before the RPC and again after it
+    // (QA P1 #5): an account switch between the first session check and
+    // the RPC must not land A's workspace under B, and a switch during
+    // the RPC must not let this tab adopt B's revision / clear B's
+    // pending flag / write A's chat rows under B's session. The RPC
+    // itself also takes p_expected_owner (migration 006) and rejects
+    // auth.uid() mismatch server-side; the client rechecks cover the
+    // pre-migration fallback and all post-RPC side effects.
+    const ownerStillCurrent = async () => {
+      if (currentUserId.current !== ownerId || workspaceOwnerId.current !== ownerId) return false;
+      const { data } = await createClient().auth.getSession().catch(() => ({ data: { session: null } }));
+      return !syncOwnerMismatch(ownerId, data.session?.user.id);
+    };
     try {
-      const result = await createClient().rpc("save_aevia_workspace", { p_state: payload, p_expected_revision: revision.current });
+      if (!(await ownerStillCurrent())) {
+        disposeSync();
+        window.location.reload();
+        return;
+      }
+      let result = await createClient().rpc("save_aevia_workspace", {
+        p_state: payload, p_expected_revision: revision.current, p_expected_owner: ownerId,
+      });
+      if (result.error && (result.error.code === "PGRST202" ||
+          result.error.message.toLowerCase().includes("p_expected_owner"))) {
+        // Migration 006 not applied yet: fall back to the 2-arg RPC
+        // (owner rechecks above/below still apply) and say so once —
+        // never silently pretend the server guard is live.
+        if (!ownerGuardFallbackWarned.current) {
+          ownerGuardFallbackWarned.current = true;
+          console.warn("[cloud-sync] save_aevia_workspace owner guard unavailable; apply migration 202612300006");
+        }
+        if (!(await ownerStillCurrent())) { disposeSync(); window.location.reload(); return; }
+        result = await createClient().rpc("save_aevia_workspace", { p_state: payload, p_expected_revision: revision.current });
+      }
       if (result.error) {
         if (result.error.code === "40001" || result.error.message.toLowerCase().includes("workspace conflict")) blockedByConflict.current = true;
         throw result.error;
+      }
+      if (!(await ownerStillCurrent())) {
+        // Save may have landed for the owner; this tab no longer speaks
+        // for them. Do not adopt the revision or clear anyone's pending
+        // flag — hard-reset into the new account's own state.
+        disposeSync();
+        window.location.reload();
+        return;
       }
       const savedRevision = Number(result.data);
       if (!Number.isFinite(savedRevision)) throw new Error("Aevia received an invalid workspace revision.");
@@ -117,23 +187,38 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
       }
       revision.current = savedRevision;
       lastSyncedWorkspace.current = cloneWorkspace(payload);
-      if (state.assistantMessages.length) {
-        const chatSave = await createClient().from("assistant_messages").upsert(
-          state.assistantMessages.map((message) => ({
-            user_id: currentUserId.current,
-            id: message.id,
-            role: message.role,
-            content: message.content,
-            created_at: new Date(message.createdAt).toISOString(),
-          })),
-          { onConflict: "user_id,id" },
-        );
-        if (chatSave.error && chatSave.error.code !== "42P01" && chatSave.error.code !== "PGRST205") throw chatSave.error;
+      {
+        const messages = clean.assistantMessages;
+        if (messages.length) {
+          const chatSave = await createClient().from("assistant_messages").upsert(
+            messages.map((message) => ({
+              user_id: ownerId,
+              id: message.id,
+              role: message.role,
+              content: message.content,
+              created_at: new Date(message.createdAt).toISOString(),
+            })),
+            { onConflict: "user_id,id" },
+          );
+          if (chatSave.error && chatSave.error.code !== "42P01" && chatSave.error.code !== "PGRST205") throw chatSave.error;
+        }
+        // Deletions must propagate: upsert-only sync resurrected cleared chat.
+        let chatDelete = createClient().from("assistant_messages").delete().eq("user_id", ownerId);
+        if (messages.length) {
+          chatDelete = chatDelete.not("id", "in", `(${messages.map((message) => message.id).join(",")})`);
+        }
+        const { error: chatDeleteError } = await chatDelete;
+        if (chatDeleteError && chatDeleteError.code !== "42P01" && chatDeleteError.code !== "PGRST205") throw chatDeleteError;
       }
-      localStorage.setItem(LAST_ACCOUNT_KEY, currentUserId.current);
-      if (!pending.current) localStorage.removeItem(pendingAccountKey(currentUserId.current));
+      localStorage.setItem(LAST_ACCOUNT_KEY, ownerId);
+      if (!pending.current && currentUserId.current === ownerId) localStorage.removeItem(pendingAccountKey(ownerId));
       setLastSavedAt(Date.now());
     } catch {
+      if (currentUserId.current !== ownerId || workspaceOwnerId.current !== ownerId) {
+        disposeSync();
+        window.location.reload();
+        return;
+      }
       if (blockedByConflict.current) {
         try {
           const { data, error } = await createClient().rpc("load_aevia_workspace");
@@ -174,10 +259,15 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
             remoteReady.current = true;
             pending.current = true;
             subscription.current = useStore.subscribe(() => {
-              localStorage.setItem(pendingAccountKey(currentUserId.current), "true");
+              // Pending flag is owner-bound: a store write after an
+              // account switch must not mark the new account pending
+              // with the old account's workspace (QA P1 #5).
+              if (currentUserId.current !== ownerId || workspaceOwnerId.current !== ownerId) return;
+              localStorage.setItem(pendingAccountKey(ownerId), "true");
               if (timer.current) clearTimeout(timer.current);
               timer.current = setTimeout(() => void saveCurrentWorkspace(), 650);
             });
+            markWorkspaceLoaded(ownerId);
             setPhase("ready");
           } else {
             setImportCandidate(rebase.workspace);
@@ -196,7 +286,7 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
         timer.current = setTimeout(() => void saveCurrentWorkspace(), 250);
       }
     }
-  }, []);
+  }, [disposeSync]);
 
   const connectWorkspace = useCallback(async (userId: string) => {
     disposeSync();
@@ -209,8 +299,17 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
     if (lastAccount && lastAccount !== userId) preserveLegacyStoreForAccount(lastAccount);
     setStoreAccountScope(userId, !lastAccount || lastAccount === userId);
     await useStore.persist.rehydrate();
-    const local = snapshotLocalWorkspace();
     const hasAccountScopedLocal = hasScopedStoreData(userId);
+    if ((workspaceOwnerId.current && workspaceOwnerId.current !== userId) ||
+        (!hasAccountScopedLocal && lastAccount && lastAccount !== userId)) {
+      // Rehydrate found nothing for this account, so memory may still
+      // hold the previous account's workspace. Reset before snapshotting
+      // so it can never be presented as this account's unsynced local
+      // changes or saved into their cloud rows (QA P1 #5).
+      applyWorkspace(emptyWorkspace());
+    }
+    workspaceOwnerId.current = userId;
+    const local = snapshotLocalWorkspace();
     const { data, error } = await withTimeout(
       createClient().rpc("load_aevia_workspace"),
       WORKSPACE_REQUEST_TIMEOUT_MS,
@@ -250,8 +349,16 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
     lastSyncedWorkspace.current = cloneWorkspace(cloudState);
     revision.current = Number(loaded.revision ?? 0);
 
-    const pendingLocalChanges = localStorage.getItem(pendingAccountKey(userId)) === "true";
-    if (loaded.has_workspace && loaded.state && pendingLocalChanges && hasLocalData(local)) {
+    // A pending flag without this account's scoped local store is stale
+    // or corrupt-store residue, not provable unsynced work: real unsynced
+    // edits always persist the scoped store. Never resolve it against
+    // whatever happens to be in memory.
+    const pendingLocalChanges = hasAccountScopedLocal &&
+      localStorage.getItem(pendingAccountKey(userId)) === "true";
+    if (loaded.has_workspace && loaded.state && pendingLocalChanges) {
+      // Includes delete-all while offline: an empty local workspace with
+      // unsynced changes is a deletion to resolve, not a reason to
+      // resurrect the cloud copy.
       setImportCandidate(local);
       setCloudCandidate(loaded.state);
       setImportMode("unsynced-conflict");
@@ -266,6 +373,8 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
     } else if (loaded.has_workspace && loaded.state) {
       applyWorkspace(loaded.state);
       localStorage.setItem(LAST_ACCOUNT_KEY, userId);
+    } else if (hasQuarantinedCorruptStore() && !loaded.has_workspace) {
+      throw new Error("Your saved plan on this device was unreadable and has been quarantined, and no cloud copy was found. Nothing was overwritten — contact support before starting a clean plan.");
     } else if (hasAccountScopedLocal && hasLocalData(local)) {
       applyWorkspace(local);
       remoteReady.current = true;
@@ -277,12 +386,16 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
     }
 
     remoteReady.current = true;
+    workspaceOwnerId.current = userId;
     subscription.current = useStore.subscribe(() => {
       if (!remoteReady.current) return;
-      localStorage.setItem(pendingAccountKey(currentUserId.current), "true");
+      if (currentUserId.current !== userId || workspaceOwnerId.current !== userId) return;
+      localStorage.setItem(pendingAccountKey(userId), "true");
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(() => void saveCurrentWorkspace(), 650);
     });
+    useStore.getState().ensureCommitmentTasks();
+    markWorkspaceLoaded(userId);
     setPhase("ready");
   }, [disposeSync, saveCurrentWorkspace]);
 
@@ -324,7 +437,18 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
         await connectWorkspace(data.user.id);
         if (!cancelled) {
           const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
-            if (event === "SIGNED_OUT" || (event === "INITIAL_SESSION" && !session)) window.location.assign("/signin");
+            if (event === "SIGNED_OUT" || (event === "INITIAL_SESSION" && !session)) {
+              disposeSync();
+              window.location.assign("/signin");
+              return;
+            }
+            // Another tab signed in as a different account: this tab still
+            // holds the previous account's workspace. Stop syncing and
+            // hard-reset so the new account loads its own scoped state.
+            if (session?.user.id && currentUserId.current && session.user.id !== currentUserId.current) {
+              disposeSync();
+              window.location.reload();
+            }
           });
           authSubscription.current = authListener.subscription;
         }
@@ -339,6 +463,46 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
     return () => { cancelled = true; disposeSync(); };
   }, [connectWorkspace, disposeSync, publicRoute]);
 
+  // Flush-or-warn: unsynced edits must not be stranded by logout, tab
+  // close, or going offline. Pending state is per-account in localStorage,
+  // so even a hard close resolves as an explicit conflict on next login
+  // instead of silently reverting.
+  useEffect(() => {
+    if (publicRoute) return;
+    const hasPending = () => Boolean(currentUserId.current)
+      && localStorage.getItem(pendingAccountKey(currentUserId.current)) === "true";
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!hasPending()) return;
+      void saveCurrentWorkspace();
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden" && hasPending()) void saveCurrentWorkspace();
+    };
+    const onOnline = () => {
+      if (hasPending()) void saveCurrentWorkspace(true);
+    };
+    const onStorage = (event: StorageEvent) => {
+      // Account deletion started in another tab: stop syncing here so this
+      // tab cannot rewrite rows mid-deletion.
+      if (event.key === "aevia-deleting" && event.newValue) {
+        disposeSync();
+        window.location.assign("/signin");
+      }
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, [disposeSync, publicRoute, saveCurrentWorkspace]);
+
   async function chooseImport(importLocal: boolean) {
     if (!importCandidate) return;
     blockedByConflict.current = false;
@@ -351,6 +515,7 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
     else applyWorkspace(emptyWorkspace());
     setImportCandidate(null);
     setCloudCandidate(null);
+    workspaceOwnerId.current = currentUserId.current;
     remoteReady.current = shouldSave;
     if (shouldSave) await saveCurrentWorkspace();
     else {
@@ -358,11 +523,16 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
       localStorage.removeItem(pendingAccountKey(currentUserId.current));
     }
     remoteReady.current = true;
+    workspaceOwnerId.current = currentUserId.current;
+    const importOwnerId = currentUserId.current;
     subscription.current = useStore.subscribe(() => {
-      localStorage.setItem(pendingAccountKey(currentUserId.current), "true");
+      if (currentUserId.current !== importOwnerId || workspaceOwnerId.current !== importOwnerId) return;
+      localStorage.setItem(pendingAccountKey(importOwnerId), "true");
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(() => void saveCurrentWorkspace(), 650);
     });
+    useStore.getState().ensureCommitmentTasks();
+    if (currentUserId.current) markWorkspaceLoaded(currentUserId.current);
     setPhase("ready");
   }
 
@@ -376,6 +546,7 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
       if (loaded.state) applyWorkspace(loaded.state);
       revision.current = Number(loaded.revision ?? 0);
       setSyncError("");
+      if (currentUserId.current) markWorkspaceLoaded(currentUserId.current);
       setPhase("ready");
     } catch {
       setSyncError("Couldn’t reload the cloud plan. Your local copy is still available.");
@@ -395,7 +566,13 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
 }
 
 function emptyWorkspace(): Workspace {
-  return { tasks: [], events: [], commitments: [], plannerPreferences: { ...DEFAULT_PLANNER_PREFERENCES, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }, todayBackground: "mountains", focusSession: null, focusHistory: [], focusArtifact: "arc", capturedDistractions: [], inboxItems: [], assistantMessages: [], firstPlan: { status: "pending", step: 0, capacitySet: false } };
+  return { tasks: [], events: [], commitments: [], plannerPreferences: { ...DEFAULT_PLANNER_PREFERENCES, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }, todayBackground: "mountains", focusSession: null, focusHistory: [], focusArtifact: "arc", capturedDistractions: [], inboxItems: [], assistantMessages: [], firstPlan: { status: "pending", step: 0, capacitySet: false }, deletedGoogleEventIds: [], onboardingCompleted: false, selectedPlan: "free" };
+}
+
+function cleanTombstones(value: unknown): string[] {
+  return Array.isArray(value)
+    ? [...new Set(value.filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 1024))].slice(-1000)
+    : [];
 }
 
 function normalizeWorkspace(workspace: Partial<Workspace> | null): Workspace {
@@ -414,12 +591,16 @@ function normalizeWorkspace(workspace: Partial<Workspace> | null): Workspace {
     inboxItems: workspace?.inboxItems ?? [],
     assistantMessages: workspace?.assistantMessages ?? [],
     firstPlan: workspace?.firstPlan ?? empty.firstPlan,
+    deletedGoogleEventIds: cleanTombstones(workspace?.deletedGoogleEventIds),
+    onboardingCompleted: workspace?.onboardingCompleted === true,
+    selectedPlan: workspace?.selectedPlan === "student" || workspace?.selectedPlan === "plus"
+      ? workspace.selectedPlan : "free",
   };
 }
 
 function snapshotLocalWorkspace(): Workspace {
   const state = useStore.getState();
-  return { tasks: state.tasks, events: state.events, commitments: state.commitments, plannerPreferences: state.plannerPreferences, todayBackground: state.todayBackground, focusSession: state.focusSession, focusHistory: state.focusHistory, focusArtifact: state.focusArtifact, capturedDistractions: state.capturedDistractions, inboxItems: state.inboxItems, assistantMessages: state.assistantMessages, firstPlan: state.firstPlan };
+  return { tasks: state.tasks, events: state.events, commitments: state.commitments, plannerPreferences: state.plannerPreferences, todayBackground: state.todayBackground, focusSession: state.focusSession, focusHistory: state.focusHistory, focusArtifact: state.focusArtifact, capturedDistractions: state.capturedDistractions, inboxItems: state.inboxItems, assistantMessages: state.assistantMessages, firstPlan: state.firstPlan, deletedGoogleEventIds: state.deletedGoogleEventIds, onboardingCompleted: state.onboardingCompleted, selectedPlan: state.selectedPlan };
 }
 
 function hasLocalData(state: Workspace) {
@@ -502,9 +683,14 @@ function rebaseWorkspace(base: Workspace, local: Workspace, cloud: Workspace) {
   const conflicts: string[] = [];
   const mergeList = (key: "tasks" | "events" | "commitments" | "focusHistory" | "capturedDistractions" | "inboxItems" | "assistantMessages") =>
     mergeEntityList(base[key] as Array<{ id: string }>, local[key] as Array<{ id: string }>, cloud[key] as Array<{ id: string }>, key, conflicts) as never[];
+  const mergedEvents = mergeList("events");
+  const presentGoogleIds = new Set(
+    (mergedEvents as Array<{ googleEventId?: string }>)
+      .map((event) => event.googleEventId).filter(Boolean) as string[],
+  );
   const workspace: Workspace = {
     tasks: mergeList("tasks"),
-    events: mergeList("events"),
+    events: mergedEvents,
     commitments: mergeList("commitments"),
     plannerPreferences: mergeRecord(base.plannerPreferences, local.plannerPreferences, cloud.plannerPreferences, "plannerPreferences", conflicts),
     todayBackground: mergeValue(base.todayBackground, local.todayBackground, cloud.todayBackground, "todayBackground", conflicts),
@@ -514,16 +700,33 @@ function rebaseWorkspace(base: Workspace, local: Workspace, cloud: Workspace) {
     capturedDistractions: mergeList("capturedDistractions"),
     inboxItems: mergeList("inboxItems"),
     assistantMessages: mergeList("assistantMessages"),
+    firstPlan: mergeValue(base.firstPlan, local.firstPlan, cloud.firstPlan, "firstPlan", conflicts),
+    // Tombstones union across devices; ids whose event survived the
+    // merge are dropped so a restored event is not deleted in Google.
+    deletedGoogleEventIds: cleanTombstones([
+      ...(local.deletedGoogleEventIds ?? []),
+      ...(cloud.deletedGoogleEventIds ?? []),
+    ]).filter((id) => !presentGoogleIds.has(id)),
+    onboardingCompleted: mergeValue(base.onboardingCompleted, local.onboardingCompleted, cloud.onboardingCompleted, "onboardingCompleted", conflicts),
+    selectedPlan: mergeValue(base.selectedPlan, local.selectedPlan, cloud.selectedPlan, "selectedPlan", conflicts),
   };
   return { workspace, conflicts };
 }
 
 function mergeWorkspaces(cloud: Workspace, local: Workspace): Workspace {
   const mergeById = <T extends { id: string }>(fromCloud: T[], fromLocal: T[]) => Array.from(new Map([...fromCloud, ...fromLocal].map((item) => [item.id, item])).values());
+  const mergedEvents = mergeById(cloud.events as Array<{ id: string; googleEventId?: string }>, local.events as Array<{ id: string; googleEventId?: string }>);
+  const presentGoogleIds = new Set(mergedEvents.map((event) => event.googleEventId).filter(Boolean) as string[]);
   return {
     ...cloud,
     tasks: mergeById(cloud.tasks as Array<{ id: string }>, local.tasks as Array<{ id: string }>),
-    events: mergeById(cloud.events as Array<{ id: string }>, local.events as Array<{ id: string }>),
+    events: mergedEvents,
+    deletedGoogleEventIds: cleanTombstones([
+      ...(cloud.deletedGoogleEventIds ?? []),
+      ...(local.deletedGoogleEventIds ?? []),
+    ]).filter((id) => !presentGoogleIds.has(id)),
+    onboardingCompleted: cloud.onboardingCompleted || local.onboardingCompleted,
+    selectedPlan: cloud.selectedPlan ?? local.selectedPlan,
     commitments: mergeById(cloud.commitments as Array<{ id: string }>, local.commitments as Array<{ id: string }>),
     focusHistory: mergeById(cloud.focusHistory as Array<{ id: string }>, local.focusHistory as Array<{ id: string }>),
     focusArtifact: cloud.focusArtifact ?? local.focusArtifact ?? "arc",
@@ -536,14 +739,22 @@ function mergeWorkspaces(cloud: Workspace, local: Workspace): Workspace {
 
 function applyWorkspace(workspace: Workspace) {
   const plannerPreferences = { ...DEFAULT_PLANNER_PREFERENCES, ...workspace.plannerPreferences };
+  const clean = sanitizeLoadedWorkspaceLists(workspace);
   useStore.setState({
-    tasks: workspace.tasks as never[], events: workspace.events as never[], commitments: workspace.commitments as never[],
+    tasks: clean.tasks as never[], events: clean.events as never[], commitments: clean.commitments as never[],
     plannerPreferences: plannerPreferences as never, todayBackground: workspace.todayBackground as never,
     focusSession: workspace.focusSession as never, focusHistory: workspace.focusHistory as never[],
     focusArtifact: workspace.focusArtifact ?? "arc",
-    capturedDistractions: workspace.capturedDistractions as never[], inboxItems: workspace.inboxItems as never[],
-    assistantMessages: workspace.assistantMessages as never[],
+    capturedDistractions: clean.capturedDistractions as never[], inboxItems: clean.inboxItems as never[],
+    assistantMessages: clean.assistantMessages as never[],
     firstPlan: workspace.firstPlan ?? { status: "pending", step: 0, capacitySet: false },
+    // Account-scoped fields reset from the applied workspace, never
+    // carried over from the previous account in memory (QA P1 #5):
+    // A's Google tombstones / onboarding / plan must not ride into B.
+    deletedGoogleEventIds: cleanTombstones(workspace.deletedGoogleEventIds),
+    onboardingCompleted: workspace.onboardingCompleted === true,
+    selectedPlan: workspace.selectedPlan === "student" || workspace.selectedPlan === "plus"
+      ? workspace.selectedPlan : "free",
     recoveryUndoEvents: null,
   });
 }

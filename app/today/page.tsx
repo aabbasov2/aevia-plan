@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { format } from "date-fns";
 import { CalendarDays, CalendarPlus, Check, ChevronDown, Image as ImageIcon, ListTodo } from "lucide-react";
 import { useStore } from "@/lib/store";
-import { derivePlanHealth } from "@/lib/plan-health";
+import { availableMinutesToday, derivePlanHealth } from "@/lib/plan-health";
 import { TodayTimeline } from "@/components/today/TodayTimeline";
 import { TodayTasksPanel } from "@/components/today/TodayTasksPanel";
 import { TodayCommandPanel } from "@/components/aevia/TodayCommandPanel";
@@ -13,7 +13,7 @@ import { CreateTaskModal } from "@/components/tasks/CreateTaskModal";
 import { CreateEventModal } from "@/components/calendar/CreateEventModal";
 import { useProfile } from "@/components/shell/ProfileProvider";
 import type { TodayBackground } from "@/lib/store";
-import { maybeTrackD7, track } from "@/lib/analytics";
+import { analyticsConsent, maybeTrackD7, track } from "@/lib/analytics";
 import { Odometer } from "@/components/ui/transitions";
 
 const scenes: Array<{ id: TodayBackground; label: string; image: string }> = [
@@ -31,7 +31,7 @@ function fmtMinutes(total: number) {
 }
 
 export default function TodayPage() {
-  const { displayName } = useProfile();
+  const { displayName, signupAt } = useProfile();
   const tasks = useStore((state) => state.tasks);
   const events = useStore((state) => state.events);
   const preferences = useStore((state) => state.plannerPreferences);
@@ -48,11 +48,20 @@ export default function TodayPage() {
   const [focusTaskRequest, setFocusTaskRequest] = useState<string | undefined>();
   const [focusStartRequest, setFocusStartRequest] = useState<{ taskId: string; durationMinutes: number; requestId: string } | undefined>();
 
+  // D7 retention (wave-2 QA P2 residual): anchored to the account's
+  // signup time from the auth profile, never to a per-browser
+  // first-seen timestamp (which reset per browser/storage-clear and
+  // drifted the metric). maybeTrackD7 itself is consent-gated and
+  // once-only; no signup anchor (signed out / still loading) = no event.
+  useEffect(() => {
+    if (signupAt === null) return;
+    maybeTrackD7(signupAt);
+  }, [signupAt]);
+
   useEffect(() => {
     try {
-      const seen = localStorage.getItem("aevia-first-seen-at");
-      if (!seen) localStorage.setItem("aevia-first-seen-at", String(Date.now()));
-      else maybeTrackD7(Number(seen));
+      // No analytics storage before consent (ePrivacy): only track when granted.
+      if (analyticsConsent() !== "granted") { setNow(new Date()); const t = window.setInterval(() => setNow(new Date()), 30_000); return () => window.clearInterval(t); }
       if (!localStorage.getItem("aevia-first-block-seen") && useStore.getState().events.some((e) => e.kind === "task" && e.origin === "aevia" && !e.cancelled)) {
         localStorage.setItem("aevia-first-block-seen", "1");
         track("first_block_seen");
@@ -97,20 +106,11 @@ export default function TodayPage() {
     const placedMinutes = todaysEvents.filter((event) => event.kind === "task").reduce((sum, event) => sum + event.durationMinutes, 0);
     const completed = dayTasks.filter((task) => task.completed).length;
 
-    // Available focus: rest of the preferred work window, minus what is already reserved.
-    const windowStart = new Date(now); windowStart.setHours(0, preferences.workStartMinutes, 0, 0);
+    // Available focus: shared planner-consistent capacity (expanded
+    // recurrence/overnight, union of overlaps, sleep guardrail, lunch
+    // reserve, buffer) so Today, plan health and the planner agree.
+    const availableMinutes = availableMinutesToday(events, preferences, now);
     const windowEnd = new Date(now); windowEnd.setHours(0, preferences.workEndMinutes, 0, 0);
-    const from = Math.max(now.getTime(), windowStart.getTime());
-    const windowMinutes = Math.max(0, (windowEnd.getTime() - from) / 60_000);
-    const reservedMinutes = todaysEvents
-      .filter((event) => event.availability !== "free" && event.responseStatus !== "declined")
-      .reduce((sum, event) => {
-        const start = new Date(event.start).getTime();
-        const end = start + event.durationMinutes * 60_000;
-        const overlap = Math.max(0, Math.min(end, windowEnd.getTime()) - Math.max(start, from));
-        return sum + overlap / 60_000;
-      }, 0);
-    const availableMinutes = Math.max(0, windowMinutes - reservedMinutes);
     const scheduledTaskIds = new Set(events.filter((event) => !event.cancelled && event.taskId && new Date(event.start).getTime() + event.durationMinutes * 60_000 > now.getTime()).map((event) => event.taskId));
     const stillMinutes = tasks
       .filter((task) => !task.completed && !scheduledTaskIds.has(task.id) && (!task.deadline || new Date(task.deadline).toDateString() === now.toDateString() || new Date(task.deadline) < now))
@@ -197,8 +197,8 @@ export default function TodayPage() {
             <div className="flex min-w-0 flex-col">
               <p className="text-[13px] text-fg-muted">Available focus time</p>
               <div className="mt-1 whitespace-nowrap text-[46px] font-semibold leading-[1.02] tracking-[-0.02em] text-fg sm:text-[76px]">
-                <Odometer value={String(Math.floor(available / 60))} /><small className="text-[20px] font-medium text-fg-muted sm:text-[30px]">h</small>{" "}
-                <Odometer value={String(Math.round(available % 60))} /><small className="text-[20px] font-medium text-fg-muted sm:text-[30px]">m</small>
+                <Odometer value={String(Math.floor(Math.round(available) / 60))} /><small className="text-[20px] font-medium text-fg-muted sm:text-[30px]">h</small>{" "}
+                <Odometer value={String(Math.round(available) % 60)} /><small className="text-[20px] font-medium text-fg-muted sm:text-[30px]">m</small>
               </div>
               <p className="max-w-[34ch] text-[13px] leading-relaxed text-fg-muted sm:text-[15px]">
                 {health.state === "wont-fit"

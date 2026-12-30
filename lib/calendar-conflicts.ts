@@ -41,10 +41,17 @@ export function calendarEventInterval(event: CalendarEvent): { start: number; en
   if (!isBlockingCalendarEvent(event)) return null;
   const timestamp = new Date(event.start);
   if (event.allDay) {
-    const start = new Date(timestamp);
-    start.setHours(0, 0, 0, 0);
+    // Date-only convention when present (no timezone day-shift); legacy
+    // instants fall back to their local calendar day. Multi-day all-day
+    // events span every day of their duration, not just day one.
+    const dateOnly = event.allDayDate?.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const start = dateOnly
+      ? new Date(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3]))
+      : new Date(timestamp);
+    if (!dateOnly) start.setHours(0, 0, 0, 0);
+    const days = Math.max(1, Math.round((event.durationMinutes || 1440) / 1440));
     const end = new Date(start);
-    end.setDate(end.getDate() + 1);
+    end.setDate(end.getDate() + days);
     return { start: start.getTime(), end: end.getTime() };
   }
   const start = timestamp.getTime();
@@ -99,7 +106,14 @@ export function expandCalendarEventOccurrences(
       const occurrenceStart = new Date(base);
       occurrenceStart.setFullYear(day.getFullYear(), day.getMonth(), day.getDate());
       if (occurrenceStart.getTime() > until) continue;
-      const instance = { ...event, start: occurrenceStart.toISOString() };
+      const instance = {
+        ...event,
+        start: occurrenceStart.toISOString(),
+        // Keep the date-only all-day convention on the occurrence's day.
+        allDayDate: event.allDay
+          ? `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`
+          : event.allDayDate,
+      };
       const instanceInterval = calendarEventInterval(instance);
       if (instanceInterval && instanceInterval.end > rangeStart && instanceInterval.start < rangeEnd) {
         results.push({ event, ...instanceInterval, occurrenceStart: instance.start });
@@ -153,14 +167,21 @@ function classify(first: CalendarEvent, second: CalendarEvent): Pick<CalendarOve
 export function findCalendarOverlaps(
   events: CalendarEvent[],
   rangeStart = Number.NEGATIVE_INFINITY,
-  rangeEnd = Number.POSITIVE_INFINITY
+  rangeEnd = Number.POSITIVE_INFINITY,
+  /**
+   * Stop after this many pairs. Rendering surfaces must pass a limit:
+   * 500 simultaneous blocks are 124,750 pairs, and materialising/rendering
+   * them freezes the tab exactly when the user needs the cleanup tool.
+   * Request limit+1 to detect truncation.
+   */
+  limit = Number.POSITIVE_INFINITY
 ): CalendarOverlap[] {
   const active = expandCalendarEventOccurrences(events, rangeStart, rangeEnd)
     .filter((item) => Number.isFinite(item.end) && item.end > rangeStart && item.start < rangeEnd)
     .sort((left, right) => left.start - right.start || left.event.id.localeCompare(right.event.id));
 
   const byKey = new Map<string, CalendarOverlap>();
-  for (let leftIndex = 0; leftIndex < active.length; leftIndex += 1) {
+  outer: for (let leftIndex = 0; leftIndex < active.length; leftIndex += 1) {
     const left = active[leftIndex];
     for (let rightIndex = leftIndex + 1; rightIndex < active.length; rightIndex += 1) {
       const right = active[rightIndex];
@@ -177,7 +198,10 @@ export function findCalendarOverlaps(
         ? [left.occurrenceStart, right.occurrenceStart]
         : [right.occurrenceStart, left.occurrenceStart];
       const key = `${first.id}@${firstOccurrenceStart}:${second.id}@${secondOccurrenceStart}`;
-      if (!byKey.has(key)) byKey.set(key, { key, first, second, firstOccurrenceStart, secondOccurrenceStart, start, end, ...classify(first, second) });
+      if (!byKey.has(key)) {
+        byKey.set(key, { key, first, second, firstOccurrenceStart, secondOccurrenceStart, start, end, ...classify(first, second) });
+        if (byKey.size >= limit) break outer;
+      }
     }
   }
   return [...byKey.values()];

@@ -9,6 +9,13 @@ export default function manifest(): MetadataRoute.Manifest {
     display: "standalone",
     background_color: "#0b0b0d",
     theme_color: "#0b0b0d",
-    icons: [{ src: "/favicon.png", sizes: "256x256", type: "image/png" }],
+    // Icons rasterised from the vector source (public/favicon.svg) —
+    // 192 + 512 are the sizes install prompts require; the 256 PNG is
+    // the pre-existing favicon asset.
+    icons: [
+      { src: "/icon-192.png", sizes: "192x192", type: "image/png" },
+      { src: "/favicon.png", sizes: "256x256", type: "image/png" },
+      { src: "/icon-512.png", sizes: "512x512", type: "image/png" },
+    ],
   };
 }

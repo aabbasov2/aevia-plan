@@ -77,7 +77,7 @@ export function buildWelcomeEmail(name?: string | null): WelcomeEmail {
     "Start with one real week. That's the whole onboarding: aeviaplan.com",
     "If something breaks or feels wrong, reply to this email. It comes to me, not a support queue.",
   ];
-  const signOff = ["— Aziz", "Founder, Aevia Plan · Tallinn", "", "P.S. Students get their first semester free, then €24/semester. We never auto-charge you — if you do nothing, you drop to Free, not into a bill."];
+  const signOff = ["— Aziz", "Founder, Aevia Plan · Tallinn", "", "P.S. Students get their first month free, then €24/semester. We never auto-charge you — if you do nothing, you drop to Free, not into a bill."];
   const text = [greeting, "", ...paragraphs.flatMap((p) => [p, ""]), ...signOff, "", APP_URL].join("\n");
   const html = [
     `<div style="display:none;max-height:0;overflow:hidden">${escapeHtml(WELCOME_PREVIEW)}</div>`,

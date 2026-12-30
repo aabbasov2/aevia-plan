@@ -1,0 +1,23 @@
+# Dependabot: no CI audit job exists, so dependency update PRs are the
+# supply-chain early warning (inventory §11: 438 pkgs, npm audit blocked
+# in the sandbox). Weekly npm PRs, grouped to limit noise; GitHub Actions
+# pinned monthly.
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "Europe/Tallinn"
+    open-pull-requests-limit: 5
+    groups:
+      production-dependencies:
+        dependency-type: "production"
+      development-dependencies:
+        dependency-type: "development"
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"

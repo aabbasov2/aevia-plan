@@ -1,6 +1,9 @@
 import { createHmac, createCipheriv, createDecipheriv, randomBytes, timingSafeEqual } from "node:crypto";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { createClient as createUserClient } from "@/lib/supabase/server";
+import { googleEventTime as googleEventTimePure, partitionValidSyncEvents, type SyncEventInput } from "./calendar-sync";
+
+export { deterministicGoogleEventId, planGoogleSync, syncHash } from "./calendar-sync";
 
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 const GOOGLE_API_BASE = "https://www.googleapis.com/calendar/v3";
@@ -15,16 +18,7 @@ export type GoogleCalendarConnection = {
   updated_at: string;
 };
 
-export type GoogleCalendarEventInput = {
-  id: string;
-  googleEventId?: string;
-  title: string;
-  start: string;
-  durationMinutes: number;
-  kind: "meeting" | "focus" | "personal" | "task" | "lunch";
-  cancelled?: boolean;
-  allDay?: boolean;
-};
+export type GoogleCalendarEventInput = SyncEventInput;
 
 export function googleOAuthConfig() {
   const { GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_CALENDAR_REDIRECT_URI } = process.env;
@@ -60,7 +54,10 @@ export function encryptGoogleToken(value: string, userId: string) {
 export function decryptGoogleToken(value: string, userId: string) {
   const parts = value.split(".");
   if (parts[0] === "v2") {
-    const [, , encodedIv, encodedTag, encodedCiphertext] = parts;
+    const [, keyId, encodedIv, encodedTag, encodedCiphertext] = parts;
+    // Only k1 exists today. An unknown key id (rotated key) must surface as
+    // "reconnect" instead of a permanent generic 502 on every sync.
+    if (keyId !== "k1") throw new Error("Google authorization expired. Reconnect your calendar.");
     if (!encodedIv || !encodedTag || !encodedCiphertext) throw new Error("Stored Google Calendar token is invalid.");
     const decipher = createDecipheriv(TOKEN_ALGORITHM, tokenEncryptionKey(), Buffer.from(encodedIv, "base64url"), { authTagLength: 16 });
     decipher.setAAD(Buffer.from(userId, "utf8"));
@@ -144,6 +141,15 @@ export async function getGoogleAccessToken(connection: GoogleCalendarConnection)
     if (data?.error === "invalid_grant") throw new Error("Google authorization expired. Reconnect your calendar.");
     throw new Error("Google Calendar could not authorize the request.");
   }
+  if (typeof data.refresh_token === "string" && data.refresh_token && data.refresh_token !== refreshToken) {
+    // Google rotated the refresh token: persist it or the stored one dies.
+    try {
+      await createGoogleAdminClient()
+        .from("google_calendar_connections")
+        .update({ refresh_token_ciphertext: encryptGoogleToken(data.refresh_token, connection.user_id), updated_at: new Date().toISOString() })
+        .eq("user_id", connection.user_id);
+    } catch { /* best effort; current access token still works */ }
+  }
   return data.access_token as string;
 }
 
@@ -172,28 +178,16 @@ export class GoogleCalendarApiError extends Error {
   }
 }
 
+/**
+ * Back-compat boolean validator. The sync route uses
+ * partitionValidSyncEvents directly so one poison event is skipped and
+ * reported instead of rejecting the whole batch.
+ */
 export function validGoogleCalendarEvents(value: unknown): value is GoogleCalendarEventInput[] {
-  return Array.isArray(value) && value.length <= 1000 && value.every((event) => {
-    if (!event || typeof event !== "object") return false;
-    const item = event as Record<string, unknown>;
-    return typeof item.id === "string" && item.id.length <= 100 &&
-      typeof item.title === "string" && item.title.trim().length > 0 && item.title.length <= 300 &&
-      typeof item.start === "string" && Number.isFinite(Date.parse(item.start)) &&
-      typeof item.durationMinutes === "number" && Number.isInteger(item.durationMinutes) && item.durationMinutes >= 1 && item.durationMinutes <= 1440 &&
-      ["meeting", "focus", "personal", "task", "lunch"].includes(String(item.kind));
-  });
+  if (!Array.isArray(value) || value.length > 5000) return false;
+  return partitionValidSyncEvents(value).skipped.length === 0;
 }
 
 export function googleEventTime(event: GoogleCalendarEventInput) {
-  const start = new Date(event.start);
-  if (event.allDay) {
-    const firstDate = `${start.getUTCFullYear()}-${String(start.getUTCMonth() + 1).padStart(2, "0")}-${String(start.getUTCDate()).padStart(2, "0")}`;
-    const end = new Date(start.getTime() + event.durationMinutes * 60_000);
-    const lastDate = `${end.getUTCFullYear()}-${String(end.getUTCMonth() + 1).padStart(2, "0")}-${String(end.getUTCDate()).padStart(2, "0")}`;
-    return { start: { date: firstDate }, end: { date: lastDate } };
-  }
-  return {
-    start: { dateTime: start.toISOString() },
-    end: { dateTime: new Date(start.getTime() + event.durationMinutes * 60_000).toISOString() },
-  };
+  return googleEventTimePure(event);
 }

@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
-import { createGoogleAdminClient, decryptGoogleToken, getAeviaUser, getGoogleConnection, googleCalendarIsConfigured } from "@/lib/google-calendar-server";
+import { createGoogleAdminClient, decryptGoogleToken, getAeviaUser, getGoogleConnection } from "@/lib/google-calendar-server";
 
 export async function POST() {
   const user = await getAeviaUser();
   if (!user) return NextResponse.json({ error: "Sign in to manage Google Calendar." }, { status: 401 });
-  if (!googleCalendarIsConfigured()) return NextResponse.json({ error: "Google Calendar is not configured." }, { status: 503 });
+  // No googleCalendarIsConfigured() gate: disconnect must stay possible
+  // exactly when server config/key is broken, so the stored token row and
+  // synced copies can always be removed locally. Revocation is best-effort.
   try {
     const connection = await getGoogleConnection(user.id);
     let googleRevoked = true;

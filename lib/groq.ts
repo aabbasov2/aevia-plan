@@ -1,4 +1,4 @@
-import { recordAiSpend } from "./ai-spend.ts";
+import { recordAiSpend, type AiSpendScope } from "./ai-spend.ts";
 import { recordAiUsage } from "./analytics-server.ts";
 
 const GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions";
@@ -122,6 +122,8 @@ export async function generateGroqContent(
     userId?: string;
     /** Weighted quota units for this call (vision = 3). */
     units?: number;
+    /** "anon" settles spend against the anon sub-ceiling too. */
+    spendScope?: AiSpendScope;
   } = {},
 ): Promise<Response> {
   const apiKey = process.env.GROQ_API_KEY;
@@ -130,13 +132,17 @@ export async function generateGroqContent(
   const kind = options.kind ?? "text";
   const models: readonly string[] = kind === "vision" ? GROQ_VISION_MODELS : GROQ_TEXT_MODELS;
   const request = toGroqRequest(payload, kind);
-  const timeoutMs = options.timeoutMs ?? 25_000;
+  // Two sequential attempts must fit the route's maxDuration (text routes
+  // 30s, vision import 60s) with room for quota/spend bookkeeping, or the
+  // platform kills the request mid-fallback and refund never runs.
+  const timeoutMs = options.timeoutMs ?? (kind === "vision" ? 25_000 : 12_000);
   let lastError: unknown;
   let spendReserveMicroEur = options.spendReserveMicroEur ?? 0;
 
   for (const [index, model] of models.entries()) {
     const body = JSON.stringify({ ...request, model });
     let response: Response;
+    let responseBody: unknown;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -146,6 +152,12 @@ export async function generateGroqContent(
         body,
         signal: controller.signal,
       });
+      // Timer stays armed through the body read: headers arriving fast
+      // must not let a stalled body hang past the route budget.
+      responseBody = await response.json().catch((error) => {
+        if (controller.signal.aborted) throw error;
+        return null;
+      });
     } catch (error) {
       lastError = error;
       console.warn(`Groq ${model} request failed; ${index < models.length - 1 ? "trying fallback" : "no fallback remains"}.`, error instanceof Error ? error.name : "unknown error");
@@ -153,8 +165,6 @@ export async function generateGroqContent(
     } finally {
       clearTimeout(timer);
     }
-
-    const responseBody = await response.json().catch(() => null);
     const usage = (responseBody as { usage?: { prompt_tokens?: number; completion_tokens?: number } } | null)?.usage;
     if (response.ok || usage) {
       // Record every billed attempt, fallbacks included. Awaited so the
@@ -166,6 +176,7 @@ export async function generateGroqContent(
         inputTokens: usage?.prompt_tokens ?? 0,
         outputTokens: usage?.completion_tokens ?? 0,
         reservedMicroEur: spendReserveMicroEur,
+        scope: options.spendScope,
       });
       if (options.userId) {
         await recordAiUsage({

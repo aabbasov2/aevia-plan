@@ -35,8 +35,16 @@ export function MonthCalendarGrid({
   const days = eachDayOfInterval({ start: firstDay, end: lastDay });
 
   return (
-    <div className="card overflow-hidden shadow-[var(--calendar-shadow)]">
-      <div className="grid min-w-[760px] grid-cols-7 border-b border-[var(--border-strong)] bg-[var(--surface-2)]">
+    // Item 21: min-w grids inside overflow-hidden clipped Sat/Sun
+    // unreachable on mobile. The month now scrolls horizontally as one
+    // aligned unit (keyboard-scrollable region), nothing is cut off.
+    <div
+      className="card overflow-x-auto shadow-[var(--calendar-shadow)]"
+      role="region" aria-label="Month calendar, scroll horizontally for the full week"
+      tabIndex={0}
+    >
+      <div className="min-w-[640px]">
+      <div className="grid grid-cols-7 border-b border-[var(--border-strong)] bg-[var(--surface-2)]">
         {WEEKDAYS.map((weekday, index) => (
           <div
             key={weekday}
@@ -49,7 +57,7 @@ export function MonthCalendarGrid({
         ))}
       </div>
 
-      <div className="grid min-w-[760px] grid-cols-7">
+      <div className="grid grid-cols-7">
         {days.map((day) => {
           const dayEvents = events
             .filter((event) => isSameDay(new Date(event.start), day))
@@ -79,8 +87,8 @@ export function MonthCalendarGrid({
                 </span>
               </div>
 
-              <div className="space-y-1">
-                {dayEvents.slice(0, 4).map((event) => {
+              <div className="max-h-[88px] space-y-1 overflow-y-auto">
+                {dayEvents.map((event) => {
                   const start = new Date(event.start);
                   const startMinutes = start.getHours() * 60 + start.getMinutes();
                   return (
@@ -119,13 +127,11 @@ export function MonthCalendarGrid({
                     </button>
                   );
                 })}
-                {dayEvents.length > 4 && (
-                  <div className="px-1 text-[9px] text-fg-subtle">+{dayEvents.length - 4} more</div>
-                )}
               </div>
             </div>
           );
         })}
+      </div>
       </div>
     </div>
   );

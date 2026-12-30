@@ -1,6 +1,8 @@
 "use client";
 
 import { useGenieClose } from "@/components/ui/transitions";
+import { useEscapeClose } from "@/components/ui/useEscapeClose";
+import { Chip, Field } from "@/components/ui/Chip";
 
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
@@ -62,6 +64,9 @@ export function CreateEventModal({
     setConflictProposal(null);
   }, [initialDurationMinutes, initialKind, initialStart, initialTitle, open]);
 
+  // Escape dismisses the conflict proposal first, then the modal.
+  useEscapeClose(open, () => { if (conflictProposal) setConflictProposal(null); else close(); });
+
   if (!open) return null;
 
   function submit() {
@@ -96,7 +101,7 @@ export function CreateEventModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay)] p-4 fade-in sm:p-6" onClick={() => close()}>
-      <div className={`card-raised max-h-[calc(100vh-2rem)] w-full max-w-lg overflow-y-auto p-5 fade-in sm:p-6 ${closing ? "genie-closing" : ""}`} onClick={(event) => event.stopPropagation()}>
+      <div role="dialog" aria-modal="true" aria-label="New calendar event" className={`card-raised max-h-[calc(100vh-2rem)] w-full max-w-lg overflow-y-auto p-5 fade-in sm:p-6 ${closing ? "genie-closing" : ""}`} onClick={(event) => event.stopPropagation()}>
         <div className="mb-5 flex items-center justify-between">
           <h2 className="h2 text-fg">New calendar event</h2>
           <button className="btn-ghost btn h-8 w-8 p-0" onClick={() => close()} aria-label="Close">
@@ -130,9 +135,9 @@ export function CreateEventModal({
           <Field label="Duration">
             <div className="flex flex-wrap gap-1.5">
               {DURATIONS.map((item) => (
-                <button key={item.value} className={`chip cursor-pointer ${duration === item.value ? "border-[var(--gold)] bg-[var(--gold-soft)] text-fg" : "hover:text-fg"}`} onClick={() => setDuration(item.value)}>
+                <Chip key={item.value} selected={duration === item.value} onClick={() => setDuration(item.value)}>
                   {item.label}
-                </button>
+                </Chip>
               ))}
               <input type="number" min={5} max={720} className="input h-7 w-24 text-[12px]" value={duration} onChange={(event) => setDuration(event.target.value ? Number(event.target.value) : "")} aria-label="Custom duration in minutes" placeholder="Optional" />
               <span className="meta self-center">min</span>
@@ -182,6 +187,3 @@ function colorForProject(project: ProjectKey) {
   return { personal: 1, university: 2, travel: 3, work: 4, aevia: 5 }[project];
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return <label className="block"><div className="mb-1.5 wordmark text-[10px] text-fg-muted">{label}</div>{children}</label>;
-}

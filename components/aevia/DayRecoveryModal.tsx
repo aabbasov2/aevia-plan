@@ -9,6 +9,7 @@ import { formatHm } from "@/lib/time";
 import { useStore, type RecoveryChange } from "@/lib/store";
 import type { DayRecoveryProposal } from "@/lib/recovery";
 import { AiDisclosure } from "@/components/privacy/AiDisclosure";
+import { useEscapeClose } from "@/components/ui/useEscapeClose";
 
 type Interpretation = {
   kind: "unavailable_window" | "meeting_overrun" | "clarification";
@@ -50,6 +51,8 @@ export function DayRecoveryModal({ open, onOpenChange, initialDescription }: {
       setUndone(false);
     }
   }, [initialDescription, open]);
+
+  useEscapeClose(open, () => onOpenChange(false));
 
   if (!open) return null;
 
@@ -120,7 +123,11 @@ export function DayRecoveryModal({ open, onOpenChange, initialDescription }: {
       }
       const newEnd = new Date(`${interpretation.date}T${interpretation.newEndTime}:00`);
       const durationMinutes = Math.round((newEnd.getTime() - new Date(event.start).getTime()) / 60_000);
-      if (!Number.isFinite(durationMinutes) || durationMinutes <= event.durationMinutes) {
+      if (!Number.isFinite(durationMinutes) || durationMinutes > 1440) {
+        setError("That would make the meeting longer than 24 hours. Check the new end time and try again.");
+        return;
+      }
+      if (durationMinutes <= event.durationMinutes) {
         setError("The new end time needs to be later than the event's current end.");
         return;
       }
@@ -152,7 +159,7 @@ export function DayRecoveryModal({ open, onOpenChange, initialDescription }: {
 
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center bg-[var(--overlay)] p-4" onClick={() => onOpenChange(false)}>
-      <div className="card-raised max-h-[calc(100vh-2rem)] w-full max-w-xl overflow-y-auto p-5 sm:p-6" onClick={(event) => event.stopPropagation()}>
+      <div role="dialog" aria-modal="true" aria-label="Plan recovery" className="card-raised max-h-[calc(100vh-2rem)] w-full max-w-xl overflow-y-auto p-5 sm:p-6" onClick={(event) => event.stopPropagation()}>
         <div className="mb-5 flex items-center justify-between">
           <div>
             <div className="wordmark text-[10px] text-fg-muted">AEVIA · PLAN RECOVERY</div>
@@ -199,7 +206,13 @@ export function DayRecoveryModal({ open, onOpenChange, initialDescription }: {
             {proposal.atRiskTaskTitles.length > 0 && (
               <div className="flex gap-2 rounded-lg border border-[#d39a76]/35 bg-[#d39a76]/[0.08] p-3 text-[12px] text-fg">
                 <AlertTriangle size={14} className="mt-0.5 shrink-0 text-[#d39a76]" />
-                Still at risk before deadline: {proposal.atRiskTaskTitles.join(", ")}.
+                Still at risk before deadline: {proposal.atRisk?.length ? proposal.atRisk.map((t) => `${t.title} (${t.unscheduledMinutes}m unplaced)`).join(", ") : proposal.atRiskTaskTitles.join(", ")}.
+              </div>
+            )}
+            {proposal.lateTaskTitles && proposal.lateTaskTitles.length > 0 && (
+              <div className="flex gap-2 rounded-lg border border-[#d39a76]/35 bg-[#d39a76]/[0.08] p-3 text-[12px] text-fg">
+                <AlertTriangle size={14} className="mt-0.5 shrink-0 text-[#d39a76]" />
+                Placed after the deadline: {proposal.lateTaskTitles.join(", ")}.
               </div>
             )}
             <div className="flex justify-end gap-2">

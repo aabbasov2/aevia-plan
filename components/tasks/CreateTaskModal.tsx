@@ -1,6 +1,8 @@
 "use client";
 
 import { useGenieClose } from "@/components/ui/transitions";
+import { useEscapeClose } from "@/components/ui/useEscapeClose";
+import { Chip, Field } from "@/components/ui/Chip";
 
 import { aiFetch } from "@/lib/ai-busy";
 import { useEffect, useState } from "react";
@@ -8,7 +10,6 @@ import { X } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { projectList } from "@/lib/projects";
 import type { ProjectKey, Recurrence, Task } from "@/lib/types";
-import { cn } from "@/lib/cn";
 import { AiDisclosure } from "@/components/privacy/AiDisclosure";
 import { outcomeMessage, showToast } from "@/components/ui/Toast";
 import { track } from "@/lib/analytics";
@@ -91,12 +92,14 @@ export function CreateTaskModal({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialRequest, open, task?.id]);
 
+  useEscapeClose(open, close);
+
   if (!open) return null;
 
   function submit() {
     if (!title.trim()) return;
     if (task) {
-      updateTask(task.id, {
+      const editOutcome = updateTask(task.id, {
         title: title.trim(),
         durationMinutes: duration,
         focusBlockMinutes,
@@ -107,6 +110,9 @@ export function CreateTaskModal({
         notes: notes.trim() || undefined,
         colorIndex: colorForProject(project),
       });
+      if (editOutcome.unscheduledMinutes > 0) {
+        showToast({ message: `Saved. ${editOutcome.unscheduledMinutes}m still needs a slot${editOutcome.scheduledMinutes > 0 ? ` (${editOutcome.scheduledMinutes}m placed)` : ""}.` });
+      }
       reset();
       close();
       return;
@@ -125,7 +131,11 @@ export function CreateTaskModal({
       autoSchedule: !scheduleAt && !deferScheduling,
     });
     const taskId = outcome.taskId;
-    if (scheduleAt) scheduleTaskAt(taskId, new Date(scheduleAt).toISOString());
+    if (scheduleAt) {
+      const at = scheduleTaskAt(taskId, new Date(scheduleAt).toISOString());
+      track("first_task_created", { placed: at.ok ? (at.remainderMinutes - at.remainderScheduledMinutes > 0 ? "partial" : "full") : "none", has_deadline: Boolean(deadline) });
+      showToast({ message: at.message });
+    }
     else if (!deferScheduling) {
       track("first_task_created", { placed: outcome.unscheduledMinutes === 0 ? "full" : outcome.scheduledMinutes > 0 ? "partial" : "none", has_deadline: Boolean(deadline) });
       showToast({ message: outcomeMessage(outcome),
@@ -194,19 +204,20 @@ export function CreateTaskModal({
       onClick={() => close()}
     >
       <div
+        role="dialog" aria-modal="true" aria-label={task ? "Edit task" : "New task"}
         className={`card-raised max-h-[calc(100vh-2rem)] w-full max-w-lg overflow-y-auto p-5 fade-in sm:p-6 ${closing ? "genie-closing" : ""}`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-5 flex items-center justify-between">
           <h2 className="h2 text-fg">{task ? "Edit task" : mode === "ai" ? "Tell Aevia what needs doing" : "Review your task"}</h2>
-          <button className="btn-ghost btn h-8 w-8 p-0" onClick={() => close()}>
+          <button className="btn-ghost btn h-8 w-8 p-0" onClick={() => close()} aria-label="Close">
             <X size={14} />
           </button>
         </div>
 
-        <div className="mb-5 flex gap-2">
-          <button className={`chip cursor-pointer ${mode === "ai" ? "border-[var(--gold)] bg-[var(--gold-soft)] text-fg" : "hover:text-fg"}`} onClick={() => setMode("ai")}>Describe it</button>
-          <button className={`chip cursor-pointer ${mode === "manual" ? "border-[var(--gold)] bg-[var(--gold-soft)] text-fg" : "hover:text-fg"}`} onClick={() => setMode("manual")}>Enter details</button>
+        <div className="mb-5 flex gap-2" role="group" aria-label="Task entry mode">
+          <Chip selected={mode === "ai"} onClick={() => setMode("ai")}>Describe it</Chip>
+          <Chip selected={mode === "manual"} onClick={() => setMode("manual")}>Enter details</Chip>
         </div>
 
         {mode === "ai" ? (
@@ -242,18 +253,9 @@ export function CreateTaskModal({
           <Field label="Duration">
             <div className="flex flex-wrap gap-1.5">
               {DURATIONS.map((d) => (
-                <button
-                  key={d.min}
-                  onClick={() => setDuration(d.min)}
-                  className={cn(
-                    "chip cursor-pointer transition-colors",
-                    duration === d.min
-                      ? "bg-[var(--gold-soft)] text-fg border-[var(--gold)]"
-                      : "hover:text-fg"
-                  )}
-                >
+                <Chip key={d.min} selected={duration === d.min} className="transition-colors" onClick={() => setDuration(d.min)}>
                   {d.label}
-                </button>
+                </Chip>
               ))}
               <input
                 type="number"
@@ -307,18 +309,9 @@ export function CreateTaskModal({
           <Field label="Repeat">
             <div className="flex flex-wrap gap-1.5">
               {RECURRENCES.map((r) => (
-                <button
-                  key={r.value}
-                  onClick={() => setRecurrence(r.value)}
-                  className={cn(
-                    "chip cursor-pointer transition-colors",
-                    recurrence === r.value
-                      ? "bg-[var(--gold-soft)] text-fg border-[var(--gold)]"
-                      : "hover:text-fg"
-                  )}
-                >
+                <Chip key={r.value} selected={recurrence === r.value} className="transition-colors" onClick={() => setRecurrence(r.value)}>
                   {r.label}
-                </button>
+                </Chip>
               ))}
             </div>
           </Field>
@@ -378,11 +371,3 @@ function toLocalDateTime(value: string): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <label className="block">
-      <div className="mb-1.5 wordmark text-[10px] text-fg-muted">{label}</div>
-      {children}
-    </label>
-  );
-}

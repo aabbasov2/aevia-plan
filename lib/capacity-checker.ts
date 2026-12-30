@@ -270,6 +270,7 @@ export function checkCapacity(rawInput: CapacityInput): CapacityResult {
   const hasWindow = input.deadlineDay >= input.startDay;
   const warnings: CapacityWarning[] = [];
 
+  const dayGaps: number[][] = [];
   const days: DayCapacity[] = input.days.map((day, index) => {
     const sleepMinutes = (day.wakeMinutes - day.sleepMinutes + DAY_MINUTES) % DAY_MINUTES;
     const awakeMinutes = DAY_MINUTES - sleepMinutes;
@@ -303,6 +304,7 @@ export function checkCapacity(rawInput: CapacityInput): CapacityResult {
       .filter((length) => length >= input.minStudyBlockMinutes)
       .reduce((sum, length) => sum + length, 0);
     const usableStudyMinutes = Math.min(input.maxStudyMinutesPerDay, usableRaw);
+    dayGaps[index] = remainingGaps.filter((length) => length >= input.minStudyBlockMinutes);
 
     if (sleepMinutes < SHORT_SLEEP_MINUTES) {
       warnings.push({ code: "short-sleep", day: index, minutes: sleepMinutes });
@@ -343,31 +345,96 @@ export function checkCapacity(rawInput: CapacityInput): CapacityResult {
   });
 
   // Spread the assignment as evenly as possible across the available days,
-  // respecting each day's usable cap (water-filling). Leftover minutes go to
-  // the earliest days that still have room, so the result is deterministic.
+  // respecting each day's usable cap (water-filling) AND the minimum study
+  // block: a day's placed minutes must be representable as sessions of at
+  // least minStudyBlockMinutes inside that day's actual gaps. 10m over five
+  // days is one 10m session, not five fake 2m sessions; 46m in two 45m gaps
+  // places 45m and reports 1m overflow instead of claiming a fit.
   const available = days.filter((d) => d.available);
   const capacityMinutes = available.reduce((sum, d) => sum + d.usableStudyMinutes, 0);
   const placedTarget = Math.min(input.assignmentMinutes, capacityMinutes);
+  const minBlock = input.minStudyBlockMinutes;
+  const achievable = (day: DayCapacity, amount: number): boolean => {
+    if (amount === 0) return true;
+    if (amount > day.usableStudyMinutes) return false;
+    // A whole assignment smaller than the minimum is one short session.
+    if (input.assignmentMinutes < minBlock) return amount <= input.assignmentMinutes;
+    if (amount < minBlock) return false;
+    // Achievable amounts are a union of intervals: each gap contributes
+    // either nothing or a session in [minBlock, gap].
+    let intervals: Array<[number, number]> = [[0, 0]];
+    for (const gap of dayGaps[day.day] ?? []) {
+      const next: Array<[number, number]> = [...intervals];
+      for (const [lo, hi] of intervals) next.push([lo + minBlock, hi + gap]);
+      next.sort((a, b) => a[0] - b[0]);
+      intervals = [];
+      for (const interval of next) {
+        const last = intervals[intervals.length - 1];
+        if (last && interval[0] <= last[1] + 1) last[1] = Math.max(last[1], interval[1]);
+        else intervals.push([...interval]);
+      }
+    }
+    return intervals.some(([lo, hi]) => amount >= lo && amount <= Math.min(hi, day.usableStudyMinutes));
+  };
   if (available.length > 0 && placedTarget > 0) {
+    // Use only as many days as can each hold a real session, earliest first,
+    // expanding until their caps can hold the target.
+    const eligible = available.filter((d) => d.usableStudyMinutes > 0);
+    let activeCount = minBlock > 0
+      ? Math.max(1, Math.min(eligible.length, Math.floor(placedTarget / minBlock) || 1))
+      : eligible.length;
+    while (
+      activeCount < eligible.length &&
+      eligible.slice(0, activeCount).reduce((sum, d) => sum + d.usableStudyMinutes, 0) < placedTarget
+    ) activeCount += 1;
+    const active = eligible.slice(0, activeCount);
     let low = 0;
-    let high = Math.max(...available.map((d) => d.usableStudyMinutes));
+    let high = Math.max(...active.map((d) => d.usableStudyMinutes));
     while (low < high) {
       const mid = Math.ceil((low + high) / 2);
-      const total = available.reduce((sum, d) => sum + Math.min(d.usableStudyMinutes, mid), 0);
+      const total = active.reduce((sum, d) => sum + Math.min(d.usableStudyMinutes, mid), 0);
       if (total <= placedTarget) low = mid;
       else high = mid - 1;
     }
     let placed = 0;
-    for (const day of available) {
+    for (const day of active) {
       day.placedMinutes = Math.min(day.usableStudyMinutes, low);
       placed += day.placedMinutes;
     }
-    for (const day of available) {
+    for (const day of active) {
       if (placed >= placedTarget) break;
       if (day.placedMinutes < day.usableStudyMinutes) {
         day.placedMinutes += 1;
         placed += 1;
       }
+    }
+    // Repair amounts the gap structure cannot hold: shrink to the nearest
+    // achievable amount, then redistribute the freed minutes where they fit
+    // as real sessions. Whatever cannot be redistributed stays overflow.
+    let freed = 0;
+    for (const day of available) {
+      if (day.placedMinutes > 0 && !achievable(day, day.placedMinutes)) {
+        let shrunk = day.placedMinutes - 1;
+        while (shrunk > 0 && !achievable(day, shrunk)) shrunk -= 1;
+        freed += day.placedMinutes - shrunk;
+        day.placedMinutes = shrunk;
+      }
+    }
+    while (freed > 0) {
+      let progressed = false;
+      for (const day of available) {
+        if (freed <= 0) break;
+        const headroom = day.usableStudyMinutes - day.placedMinutes;
+        for (let add = Math.min(freed, headroom); add > 0; add -= 1) {
+          if (achievable(day, day.placedMinutes + add)) {
+            day.placedMinutes += add;
+            freed -= add;
+            progressed = true;
+            break;
+          }
+        }
+      }
+      if (!progressed) break;
     }
   }
 
@@ -401,7 +468,9 @@ export function checkCapacity(rawInput: CapacityInput): CapacityResult {
   const verdict: CapacityVerdict =
     overflowMinutes > 0
       ? "overflow"
-      : capacityMinutes > 0 && headroomMinutes < Math.max(60, capacityMinutes * 0.15)
+      : input.assignmentMinutes > 0 &&
+          capacityMinutes > 0 &&
+          headroomMinutes < Math.max(60, capacityMinutes * 0.15)
         ? "tight"
         : "fits";
 

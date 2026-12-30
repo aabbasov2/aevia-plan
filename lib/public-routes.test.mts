@@ -26,3 +26,10 @@ test("compare alternatives public, unknown not app route (true 404)", () => {
 });
 
 test("signup estimate route is public (capped in-route)", () => { assert.equal(isPublicRoute("/api/ai/estimate-task"), true); assert.equal(isPublicRoute("/api/ai/interpret-task"), false); });
+
+test("plan/membership/admin are auth-gated app routes, never public (item 24)", () => {
+  for (const route of ["/plan", "/membership", "/admin", "/admin/analytics", "/pitch"]) {
+    assert.equal(isAppRoute(route), true, route);
+    assert.equal(isPublicRoute(route), false, route);
+  }
+});

@@ -44,10 +44,16 @@ export function PrivacyDataCard() {
         link.click();
         link.remove();
         URL.revokeObjectURL(url);
-        setNotice({ kind: "success", text: "Your full Aevia data export has downloaded as JSON." });
+        const complete = (payload as { complete?: boolean }).complete === true;
+        const missing = [...((payload as { unavailableTables?: string[] }).unavailableTables ?? []), ...((payload as { truncatedTables?: string[] }).truncatedTables ?? [])];
+        setNotice({ kind: complete ? "success" : "error", text: complete ? "Your Aevia data export has downloaded as JSON." : `Export downloaded but INCOMPLETE — missing/truncated: ${missing.join(", ") || "see file notes"}. Contact privacy@aeviaplan.com for the rest.` });
         return;
       }
-      // Offline / server unavailable: honest local snapshot fallback below.
+      if (serverRes.status !== 0 && serverRes.status < 500 && serverRes.status !== 404) {
+        setNotice({ kind: "error", text: "Server export was refused (sign-in or rate limit). Sign in again and retry — no partial export was substituted." });
+        return;
+      }
+      // Server unavailable (5xx/network): honest local snapshot fallback below.
       const supabase = createClient();
       const { data: { user } } = await supabase.auth.getUser();
       let displayName: string | null = null;
@@ -65,6 +71,8 @@ export function PrivacyDataCard() {
       const payload = {
         format: "aevia-data-export",
         version: 1,
+        complete: false,
+        unavailableTables: ["server_export"],
         exportedAt: new Date().toISOString(),
         account: user ? { id: user.id, email: user.email ?? null, displayName } : null,
         // Projects are fixed categories in Aevia, not user-created records;
@@ -73,7 +81,7 @@ export function PrivacyDataCard() {
         tasks: state.tasks,
         events: state.events,
         commitments: state.commitments,
-        thoughts: [],
+        thoughts: state.capturedDistractions,
         capturedDistractions: state.capturedDistractions,
         inboxItems: state.inboxItems,
         assistantMessages: state.assistantMessages,
@@ -99,7 +107,7 @@ export function PrivacyDataCard() {
       link.click();
       link.remove();
       URL.revokeObjectURL(url);
-      setNotice({ kind: "success", text: "Your Aevia data export has downloaded as JSON." });
+      setNotice({ kind: "error", text: "Server export unavailable — downloaded a PARTIAL local snapshot from this device only. It is not your complete export; retry when the server is reachable or contact privacy@aeviaplan.com." });
     } catch {
       setNotice({ kind: "error", text: "We couldn’t prepare your export. Please try again." });
     } finally {

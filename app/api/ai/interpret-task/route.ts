@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { requireAiUser } from "@/lib/api-guard";
+import { isJsonObjectText, resolveToday, taskOutputError, validTimeZone } from "@/lib/ai-parse";
 import { reserveAiCall } from "@/lib/ai-quota";
+import { bodyTooLarge } from "@/lib/ai-request";
 import { generateGroqContent } from "@/lib/groq";
 
 export const maxDuration = 30;
@@ -72,6 +74,9 @@ export async function POST(request: Request) {
     );
   }
 
+  if (bodyTooLarge(request.headers, 128 * 1024)) {
+    return NextResponse.json({ error: "Send a valid task description." }, { status: 400 });
+  }
   let body: { message?: unknown; history?: unknown; today?: unknown; timeZone?: unknown };
   try {
     body = await request.json();
@@ -83,12 +88,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: `Task descriptions must be between 1 and ${MAX_INPUT_LENGTH} characters.` }, { status: 400 });
   }
 
-  const today = typeof body.today === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.today)
-    ? body.today
-    : new Date().toISOString().slice(0, 10);
-  const timeZone = typeof body.timeZone === "string" && body.timeZone.length <= 80
-    ? body.timeZone
-    : "UTC";
+  const today = resolveToday(body.today);
+  const timeZone = validTimeZone(body.timeZone);
   const history = Array.isArray(body.history) ? body.history.slice(-12).flatMap((item) => {
     if (!item || typeof item !== "object") return [];
     const entry = item as { role?: unknown; content?: unknown };
@@ -130,7 +131,7 @@ export async function POST(request: Request) {
         responseSchema,
         temperature: 0.1,
       },
-    }, { route: "interpret-task", spendReserveMicroEur: reservation.spendReserveMicroEur, userId: guard.userId, onSpendRecorded: reservation.markSpendRecorded });
+    }, { route: "interpret-task", spendReserveMicroEur: reservation.spendReserveMicroEur, userId: guard.userId, onSpendRecorded: reservation.markSpendRecorded, validateText: isJsonObjectText });
 
     if (!response.ok) {
       await reservation.refund();
@@ -144,6 +145,7 @@ export async function POST(request: Request) {
       ?.map((part: { text?: string }) => part.text ?? "")
       .join("");
     if (typeof text !== "string" || !text) {
+      await reservation.refund();
       return NextResponse.json({ error: "Aevia AI returned an empty response. Please try again." }, { status: 502 });
     }
 
@@ -180,7 +182,16 @@ export async function POST(request: Request) {
       typeof parsed.splitIntoSessions !== "boolean" ||
       typeof parsed.needsClarification !== "boolean" || typeof parsed.clarification !== "string"
     ) {
+      await reservation.refund();
       return NextResponse.json({ error: "Aevia couldn't verify the details in that request. Try rephrasing it." }, { status: 502 });
+    }
+
+    // Semantic validation: past/far-future deadlines and empty
+    // clarifications are parseable-but-useless — refund, UI-safe error.
+    const semanticError = taskOutputError(parsed, today);
+    if (semanticError) {
+      await reservation.refund();
+      return NextResponse.json({ error: semanticError }, { status: 502 });
     }
 
     return NextResponse.json({
@@ -189,7 +200,8 @@ export async function POST(request: Request) {
       durationMinutes: parsed.durationMinutes,
       deadlineDate: parsed.deadlineDate,
       project: parsed.project,
-      sessionMinutes: parsed.sessionMinutes,
+      // Session can never exceed the task itself (preview == applied).
+      sessionMinutes: parsed.needsClarification ? parsed.sessionMinutes : Math.min(parsed.sessionMinutes, parsed.durationMinutes),
       splitIntoSessions: parsed.splitIntoSessions,
       needsClarification: parsed.needsClarification,
       clarification: parsed.clarification.trim().slice(0, 240),

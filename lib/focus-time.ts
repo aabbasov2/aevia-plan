@@ -99,3 +99,42 @@ export function endFocusSession(session: FocusSession, now = Date.now()): FocusS
     endedAt: now,
   };
 }
+
+/** Deadline-based expiry (item 15): a running session expires at
+ *  targetEndAt whether or not any focus widget is mounted. Watchers
+ *  schedule one timeout for this delay instead of polling a widget. */
+export function expiryDelayMs(session: FocusSession | null, now = Date.now()): number | null {
+  if (!session || session.status !== "running" || session.targetEndAt === null) return null;
+  return Math.max(0, session.targetEndAt - now);
+}
+
+export function isExpired(session: FocusSession | null, now = Date.now()): boolean {
+  return expiryDelayMs(session, now) === 0;
+}
+
+export type PersistedFocusPeek = { id: string; status: string } | null;
+
+/**
+ * Peek at the focus session inside a raw persisted-store value
+ * (account-envelope `{__aeviaOwner, value}` wrapping the zustand
+ * `{state, version}` JSON, or the legacy unwrapped payload). Returns
+ * null when unparseable/absent — callers fail safe (no rehydrate while
+ * a local session is live). Shared by the focus overlay and widget so
+ * cross-tab adoption rules cannot drift apart.
+ */
+export function peekPersistedFocusSession(raw: string | null): PersistedFocusPeek {
+  if (!raw) return null;
+  try {
+    let payload: unknown = JSON.parse(raw);
+    if (
+      payload && typeof payload === "object" &&
+      typeof (payload as { value?: unknown }).value === "string"
+    ) {
+      payload = JSON.parse((payload as { value: string }).value);
+    }
+    const session = (payload as { state?: { focusSession?: unknown } })?.state?.focusSession;
+    if (!session || typeof session !== "object") return null;
+    const { id, status } = session as { id?: unknown; status?: unknown };
+    return typeof id === "string" && typeof status === "string" ? { id, status } : null;
+  } catch { return null; }
+}

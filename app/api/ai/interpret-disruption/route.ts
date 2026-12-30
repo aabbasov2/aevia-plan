@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { requireAiUser } from "@/lib/api-guard";
+import { isJsonObjectText, resolveToday, validTimeZone, validateDisruption } from "@/lib/ai-parse";
 import { reserveAiCall } from "@/lib/ai-quota";
+import { bodyTooLarge } from "@/lib/ai-request";
 import { generateGroqContent } from "@/lib/groq";
 
 export const maxDuration = 30;
@@ -27,6 +29,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Aevia AI is temporarily unavailable. Please try again later." }, { status: 503 });
   }
 
+  if (bodyTooLarge(request.headers, 128 * 1024)) {
+    return NextResponse.json({ error: "Send a valid description of what changed." }, { status: 400 });
+  }
   let body: {
     message?: unknown;
     today?: unknown;
@@ -44,10 +49,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Describe the change in 1–2,000 characters." }, { status: 400 });
   }
 
-  const today = typeof body.today === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.today)
-    ? body.today
-    : new Date().toISOString().slice(0, 10);
-  const timeZone = typeof body.timeZone === "string" ? body.timeZone.slice(0, 80) : "UTC";
+  const today = resolveToday(body.today);
+  const timeZone = validTimeZone(body.timeZone);
   const workEndTime = typeof body.workEndTime === "string" && /^\d{2}:\d{2}$/.test(body.workEndTime)
     ? body.workEndTime
     : "18:00";
@@ -103,7 +106,7 @@ export async function POST(request: Request) {
         `Calendar events: ${JSON.stringify(events)}`,
       ].join("\n") }] }],
       generationConfig: { responseMimeType: "application/json", responseSchema, temperature: 0.1 },
-    }, { route: "interpret-disruption", spendReserveMicroEur: reservation.spendReserveMicroEur, userId: guard.userId, onSpendRecorded: reservation.markSpendRecorded });
+    }, { route: "interpret-disruption", spendReserveMicroEur: reservation.spendReserveMicroEur, userId: guard.userId, onSpendRecorded: reservation.markSpendRecorded, validateText: isJsonObjectText });
 
     if (!response.ok) {
       await reservation.refund();
@@ -114,39 +117,17 @@ export async function POST(request: Request) {
 
     const payload = await response.json();
     const text = payload.candidates?.[0]?.content?.parts?.map((part: { text?: string }) => part.text ?? "").join("");
-    if (!text) return NextResponse.json({ error: "Aevia AI returned an empty response. Please try again." }, { status: 502 });
+    if (!text) { await reservation.refund(); return NextResponse.json({ error: "Aevia AI returned an empty response. Please try again." }, { status: 502 }); }
     const parsed = JSON.parse(text);
-    if (![
-      "unavailable_window",
-      "meeting_overrun",
-      "clarification",
-    ].includes(parsed.kind) || typeof parsed.summary !== "string" || typeof parsed.clarification !== "string") {
-      return NextResponse.json({ error: "Aevia couldn't verify that change. Try rephrasing it." }, { status: 502 });
+    // Shared validator: enum kind, no past-date replan, no >1440m
+    // overrun poison, no empty-clarification dead end. Every failure
+    // is parseable-but-useless output: refund, UI-safe error.
+    const validation = validateDisruption(parsed, { today, timeZone, events });
+    if (!validation.ok) {
+      await reservation.refund();
+      return NextResponse.json({ error: validation.error }, { status: 502 });
     }
-
-    const validDate = typeof parsed.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(parsed.date) &&
-      !Number.isNaN(Date.parse(`${parsed.date}T00:00:00Z`));
-    const validTime = (value: unknown) => typeof value === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
-    if (parsed.kind === "unavailable_window" && (!validDate || !validTime(parsed.startTime) || !validTime(parsed.endTime) || parsed.startTime >= parsed.endTime)) {
-      return NextResponse.json({ error: "Aevia couldn't verify the unavailable time window. Try including a start and end time." }, { status: 502 });
-    }
-    if (parsed.kind === "meeting_overrun") {
-      const knownIds = new Set(events.map((event: { id?: string }) => event.id));
-      if (!validDate || typeof parsed.eventId !== "string" || !knownIds.has(parsed.eventId) || !validTime(parsed.newEndTime)) {
-        return NextResponse.json({ error: "Aevia couldn't match that meeting to your calendar. Try naming it and its new end time." }, { status: 502 });
-      }
-    }
-
-    return NextResponse.json({
-      kind: parsed.kind,
-      date: parsed.date,
-      startTime: parsed.startTime,
-      endTime: parsed.endTime,
-      eventId: parsed.eventId,
-      newEndTime: parsed.newEndTime,
-      summary: parsed.summary.trim().slice(0, 240),
-      clarification: parsed.clarification.trim().slice(0, 240),
-    });
+    return NextResponse.json(validation.value);
   } catch (error) {
     await reservation.refund();
     console.error("Groq disruption request failed", error instanceof Error ? error.name : "unknown error");

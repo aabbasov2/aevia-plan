@@ -42,7 +42,9 @@ export function TodayTimeline({
   const viewingToday = isSameDay(selectedDate, now);
   const visibleOverlaps = useMemo(() => {
     const start = view === "week" ? startOfWeek(selectedDate, { weekStartsOn: 1 }) : startOfDay(selectedDate);
-    return findCalendarOverlaps(events, start.getTime(), addDays(start, view === "week" ? 7 : 1).getTime());
+    // Capped at 21 (20 rendered + truncation probe): overlap pairs explode
+    // quadratically on a messy import and must never all render.
+    return findCalendarOverlaps(events, start.getTime(), addDays(start, view === "week" ? 7 : 1).getTime(), 21);
   }, [events, selectedDate, view]);
 
   useEffect(() => {
@@ -133,10 +135,10 @@ export function TodayTimeline({
           <div className="mt-4 rounded-xl bg-[rgba(180,83,9,.10)] px-4 py-2.5">
             <button type="button" className="flex w-full items-center gap-2 text-left" aria-expanded={showOverlapDetails} onClick={() => setShowOverlapDetails((open) => !open)}>
               <AlertTriangle size={14} className="shrink-0 text-[#b45309]" />
-              <span className="min-w-0 flex-1 text-[12px]">Aevia flagged {visibleOverlaps.length} calendar overlap{visibleOverlaps.length === 1 ? "" : "s"}. Review schedule</span>
+              <span className="min-w-0 flex-1 text-[12px]">Aevia flagged {visibleOverlaps.length > 20 ? "at least 20" : visibleOverlaps.length} calendar overlap{visibleOverlaps.length === 1 ? "" : "s"}. Review schedule</span>
               <ChevronRight size={14} className={`text-[#6f675a] transition-transform ${showOverlapDetails ? "rotate-90" : ""}`} />
             </button>
-            {showOverlapDetails && <ul className="mt-2 space-y-2">{visibleOverlaps.map((overlap) => <li key={overlap.key} className="rounded-lg bg-[rgba(255,255,255,.45)] px-3 py-2">
+            {showOverlapDetails && <ul className="mt-2 space-y-2">{visibleOverlaps.slice(0, 20).map((overlap) => <li key={overlap.key} className="rounded-lg bg-[rgba(255,255,255,.45)] px-3 py-2">
               <p className="text-[11px] text-[#b45309]">{format(new Date(overlap.start), "EEE, HH:mm")} to {format(new Date(overlap.end), "HH:mm")}, {overlap.severity}</p>
               <p className="mt-0.5 text-[12px]">{overlap.first.title} <span className="text-[#6f675a]">overlaps</span> {overlap.second.title}</p>
               <p className="mt-0.5 text-[11px] text-[#6f675a]">{overlap.recommendation}</p>

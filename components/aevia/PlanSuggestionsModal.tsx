@@ -6,6 +6,7 @@ import { useStore } from "@/lib/store";
 import { buildSuggestions } from "@/lib/suggestions";
 import { weekStart, formatHm, humanDuration } from "@/lib/time";
 import { X } from "lucide-react";
+import { useEscapeClose } from "@/components/ui/useEscapeClose";
 
 export function PlanSuggestionsModal({
   open,
@@ -19,6 +20,7 @@ export function PlanSuggestionsModal({
   const [applied, setApplied] = useState<Set<string>>(new Set());
   const suggestions = useMemo(() => buildSuggestions(tasks), [tasks]);
   const ws = weekStart();
+  useEscapeClose(open, () => onOpenChange(false));
 
   if (!open) return null;
 
@@ -43,6 +45,7 @@ export function PlanSuggestionsModal({
       onClick={() => onOpenChange(false)}
     >
       <div
+        role="dialog" aria-modal="true" aria-label="A plan for your week"
         className="card-raised w-full max-w-lg p-6 fade-in"
         onClick={(e) => e.stopPropagation()}
       >
@@ -51,7 +54,7 @@ export function PlanSuggestionsModal({
             <div className="wordmark text-[11px] text-fg-muted">AEVIA · SUGGESTIONS</div>
             <h2 className="mt-1 h2 text-fg">A plan for your week</h2>
           </div>
-          <button className="btn-ghost btn h-8 w-8 p-0" onClick={() => onOpenChange(false)}>
+          <button className="btn-ghost btn h-8 w-8 p-0" onClick={() => onOpenChange(false)} aria-label="Close">
             <X size={14} />
           </button>
         </div>

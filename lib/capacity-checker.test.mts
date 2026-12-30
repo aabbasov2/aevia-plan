@@ -175,11 +175,11 @@ test("assignment is spread evenly, respecting each day's cap", () => {
   assert.equal(result.verdict, "fits");
 });
 
-test("spread remainder goes to the earliest days, deterministically", () => {
+test("spread never emits sub-minimum sessions (was 34/33/33 at a 45m minimum)", () => {
   const result = checkCapacity(
     input({ maxStudyMinutesPerDay: 100, assignmentMinutes: 100, deadlineDay: 2 }),
   );
-  assert.deepEqual(result.days.slice(0, 3).map((d) => d.placedMinutes), [34, 33, 33]);
+  assert.deepEqual(result.days.slice(0, 3).map((d) => d.placedMinutes), [50, 50, 0]);
 });
 
 test("deadline excludes later days; overflow, extra-per-day and earliest fitting deadline are reported", () => {

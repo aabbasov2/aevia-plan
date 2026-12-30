@@ -22,6 +22,7 @@ import { RailPill } from "./RailPill";
 import { AeviaWordmark } from "@/components/brand/AeviaWordmark";
 import { AeviaArc } from "@/components/brand/AeviaArc";
 import { SidebarSearch } from "./SidebarSearch";
+import { isAnyDialogOpen } from "@/components/ui/useEscapeClose";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -60,6 +61,8 @@ export function Sidebar({
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        // Item 29: never steal focus from under an open modal.
+        if (isAnyDialogOpen()) return;
         event.preventDefault();
         setLibraryOpen(true);
         window.setTimeout(() => {
@@ -161,7 +164,12 @@ function LibraryPanel({ onClose }: { onClose: () => void }) {
   const panelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    panelRef.current?.querySelector<HTMLInputElement>("input")?.focus();
+    // Item 21: autofocus hijacks the mobile keyboard (and scroll) the
+    // moment Library opens by tap. Only auto-focus with a fine pointer;
+    // ⌘K focuses explicitly from its own handler.
+    if (window.matchMedia("(pointer: fine)").matches) {
+      panelRef.current?.querySelector<HTMLInputElement>("input")?.focus();
+    }
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") onClose();
     }

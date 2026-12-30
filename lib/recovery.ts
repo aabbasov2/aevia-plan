@@ -19,4 +19,8 @@ export type DayRecoveryProposal = {
   addedEvents: Array<Omit<CalendarEvent, "id">>;
   proposedTaskEvents: Array<Omit<CalendarEvent, "id">>;
   atRiskTaskTitles: string[];
+  /** Quantified overflow per at-risk task (buildPlan outcome). */
+  atRisk?: Array<{ title: string; unscheduledMinutes: number }>;
+  /** Tasks placed after their stated deadline. */
+  lateTaskTitles?: string[];
 };

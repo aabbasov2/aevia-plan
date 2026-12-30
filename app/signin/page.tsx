@@ -29,6 +29,8 @@ import {
 import { createClient } from "@/lib/supabase/client";
 import { isValidOtpCode } from "@/lib/otp-code";
 import { prefersReducedMotion } from "@/components/ui/transitions";
+import { hasRecordedAcceptance } from "@/components/auth/terms-acceptance";
+import { routeAfterAuth } from "@/lib/onboarding-gate";
 
 export default function SignInPage() {
   const router = useRouter();
@@ -58,6 +60,25 @@ export default function SignInPage() {
   }, [params.email, params.error]);
 
   async function finishSignIn() {
+    // 18+/Terms gate on the password/OTP path too (previously only the
+    // Google/callback return was gated): no server-stamped acceptance
+    // record -> declaration gate first. Lookup failure also gates; the
+    // gate page re-checks and passes recorded users through.
+    let recorded = false;
+    let destination = params.next;
+    try {
+      const { data } = await createClient().auth.getUser();
+      recorded = Boolean(data.user) &&
+        hasRecordedAcceptance(data.user!.app_metadata, data.user!.user_metadata);
+      // New/never-onboarded accounts (e.g. first Google sign-in via this
+      // page, or an abandoned onboarding) go through onboarding once.
+      if (data.user) destination = routeAfterAuth(params.next, data.user.user_metadata, data.user.created_at);
+    } catch { recorded = false; }
+    if (!recorded) {
+      router.replace(`/signup?acceptTerms=1&next=${encodeURIComponent(destination)}`);
+      router.refresh();
+      return;
+    }
     setSignedIn(true);
     if (!prefersReducedMotion()) {
       await new Promise((resolve) => window.setTimeout(resolve, 300));
@@ -65,7 +86,7 @@ export default function SignInPage() {
       await new Promise((resolve) => window.setTimeout(resolve, AUTH_SUCCESS_MS));
       markAuthReveal(); // Today opens through the Arc triangle
     }
-    router.replace(params.next);
+    router.replace(destination);
     router.refresh();
   }
 

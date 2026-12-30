@@ -17,7 +17,7 @@
   --border: rgba(255, 255, 255, 0.06);
   --border-strong: rgba(255, 255, 255, 0.1);
   --fg: #ede6d6;
-  --fg-muted: #8a857a;
+  --fg-muted: #9a9484;
   --fg-subtle: #a39d90;
   --gold: #d8b26a;
   --gold-soft: rgba(216, 178, 106, 0.14);
@@ -60,13 +60,13 @@
   --border-strong: rgba(11, 11, 13, 0.14);
   --fg: #1a1a1f;
   --fg-muted: #5a554b;
-  --fg-subtle: #6f6a5f;
-  --gold: #8f6f2a;
+  --fg-subtle: #5f594e;
+  --gold: #73521a;
   --gold-soft: rgba(183, 145, 63, 0.14);
   --gold-strong: #755a20;
-  --gold-glow: rgba(143, 111, 42, 0.45);
-  --ring: #8f6f2a;
-  --border-input: #8a8172;
+  --gold-glow: rgba(115, 82, 26, 0.45);
+  --ring: #73521a;
+  --border-input: #7d7462;
   --danger: #a3402f;
   --overlay: rgba(45, 39, 30, 0.28);
   --calendar-offhours: rgba(74, 64, 48, 0.045);
@@ -228,7 +228,7 @@
     gap: 6px;
     padding: 3px 8px;
     border-radius: 999px;
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-input);
     font-size: 11px;
     color: var(--fg-muted);
     background: var(--surface);
@@ -236,7 +236,7 @@
   .input {
     height: 38px;
     background: var(--surface-2);
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-input);
     border-radius: var(--r-md);
     padding: 0 12px;
     color: var(--fg);
@@ -734,3 +734,10 @@
  .rail-pill-bg,.rail-pill-label>span,.rail-pill-icon{transition-duration:.01ms!important;transition-delay:0s!important;animation:none!important}
  .rail-pill:hover .rail-pill-icon,.rail-pill:focus-visible .rail-pill-icon{transform:none}
 }
+
+/* Shared Field (components/ui/Chip.tsx): fieldset/legend group label.
+   Legend floats full-width so following controls clear below it,
+   matching the old label caption layout without label activation. */
+fieldset.aevia-field > legend { float: left; width: 100%; }
+fieldset.aevia-field > :not(legend) { clear: both; }
+button.chip { min-height: 28px; }

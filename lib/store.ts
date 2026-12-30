@@ -5,7 +5,26 @@ import { createJSONStorage, persist, type StateStorage } from "zustand/middlewar
 import { addDays } from "date-fns";
 import type { AssistantMessage, CalendarEvent, Commitment, FocusArtifactStyle, InboxItem, PlannerPreferences, Task } from "./types";
 import { weekStart } from "./time";
-import { buildPlan, MAX_FOCUS_BLOCK_MINUTES, planningWeekStart } from "./planner";
+import {
+  commitmentOccurrencesToWithdraw,
+  deterministicSpawnId,
+  nextCommitmentOccurrence,
+  nextRecurrenceDeadline,
+  normalizeRecurrence,
+  planScheduleAt,
+  sanitizeAssistantContent,
+  sanitizeCommitmentInput,
+  sanitizeEventInput,
+  sanitizeInboxTitle,
+  sanitizeLoadedWorkspaceLists,
+  sanitizeTaskInput,
+  sanitizeThoughtText,
+  type ScheduleAtPlan,
+} from "./task-sanitize";
+import { decodeScopedStoreValue, encodeScopedStoreValue } from "./account-scope";
+import { mergeGoogleTombstones, removedGoogleEventIds } from "./calendar-sync";
+import { expandCalendarEventOccurrences } from "./calendar-conflicts";
+import { buildPlan, findLunchStart, MAX_FOCUS_BLOCK_MINUTES, planningWeekStart } from "./planner";
 import { DEFAULT_PLANNER_PREFERENCES } from "./preferences";
 import { calendarEventInterval, findCalendarOverlaps, isBlockingCalendarEvent, type CalendarOverlap } from "./calendar-conflicts";
 import type { DayRecoveryProposal } from "./recovery";
@@ -32,14 +51,48 @@ export type TodayBackground = "mountains" | "cafe" | "library" | "rain";
 
 let activeStorageUserId = "";
 let allowUnscopedStorage = false;
+let corruptStoreQuarantined = false;
+
+/** True when the persisted local store was unreadable and quarantined on
+ * this load, so sync must not overwrite the cloud with an empty state. */
+export function hasQuarantinedCorruptStore() {
+  return corruptStoreQuarantined;
+}
+
+export function getStoreAccountScope() {
+  return activeStorageUserId;
+}
+
 const accountScopedStorage: StateStorage = {
   getItem: (name) => {
     if (typeof window === "undefined" || !activeStorageUserId) return null;
-    return window.localStorage.getItem(`${name}:${activeStorageUserId}`) ?? (allowUnscopedStorage ? window.localStorage.getItem(name) : null);
+    const scopedKey = `${name}:${activeStorageUserId}`;
+    const read = decodeScopedStoreValue(window.localStorage.getItem(scopedKey), activeStorageUserId);
+    if (read.status === "ok") return read.value;
+    if (read.status === "wrong-owner") {
+      // Another account's state landed under this key (cross-tab switch).
+      // Never hydrate from it; leave it untouched for its owner.
+      return null;
+    }
+    if (read.status === "corrupt") {
+      // Quarantine instead of silently wiping: the cloud copy (or the
+      // quarantined bytes) is the recovery path, and CloudSyncProvider
+      // refuses to save an empty workspace over it.
+      try {
+        const raw = window.localStorage.getItem(scopedKey);
+        if (raw) window.localStorage.setItem(`${scopedKey}:corrupt:${Date.now()}`, raw);
+        window.localStorage.removeItem(scopedKey);
+      } catch { /* storage unavailable */ }
+      corruptStoreQuarantined = true;
+      return null;
+    }
+    if (!allowUnscopedStorage) return null;
+    const legacy = decodeScopedStoreValue(window.localStorage.getItem(name), activeStorageUserId);
+    return legacy.status === "ok" ? legacy.value : null;
   },
   setItem: (name, value) => {
     if (typeof window === "undefined" || !activeStorageUserId) return;
-    window.localStorage.setItem(`${name}:${activeStorageUserId}`, value);
+    window.localStorage.setItem(`${name}:${activeStorageUserId}`, encodeScopedStoreValue(activeStorageUserId, value));
     if (allowUnscopedStorage) window.localStorage.removeItem(name);
   },
   removeItem: (name) => {
@@ -69,7 +122,8 @@ export function hasLegacyStoreData() {
 }
 
 export function hasScopedStoreData(userId: string) {
-  return typeof window !== "undefined" && window.localStorage.getItem(`aevia-plan-store:${userId}`) !== null;
+  if (typeof window === "undefined") return false;
+  return decodeScopedStoreValue(window.localStorage.getItem(`aevia-plan-store:${userId}`), userId).status === "ok";
 }
 
 type State = {
@@ -90,6 +144,9 @@ type State = {
   setFocusArtifact: (style: FocusArtifactStyle) => void;
   focusModeOpen: boolean;
   setFocusModeOpen: (open: boolean) => void;
+  /** Google event ids deleted locally, pending tombstone sync (persisted). */
+  deletedGoogleEventIds: string[];
+  clearDeletedGoogleEventIds: (confirmedIds: string[]) => void;
   capturedDistractions: CapturedDistraction[];
   inboxItems: InboxItem[];
   assistantMessages: AssistantMessage[];
@@ -113,7 +170,7 @@ type State = {
     options?: { autoSchedule?: boolean }
   ) => string;
   scheduleTaskBeforeDeadline: (taskId: string) => void;
-  scheduleUnscheduledTask: (taskId: string) => { scheduled: boolean; scheduledMinutes: number; unscheduledMinutes: number; placedBlocks: Array<{ id: string; start: string; durationMinutes: number }> };
+  scheduleUnscheduledTask: (taskId: string) => { scheduled: boolean; scheduledMinutes: number; unscheduledMinutes: number; lateMinutes: number; placedBlocks: Array<{ id: string; start: string; durationMinutes: number }> };
   createTaskWithOutcome: (t: Omit<Task, "id">, options?: { autoSchedule?: boolean }) => TaskOutcome;
   undoPlacement: (eventIds: string[]) => void;
   createEvent: (e: Omit<CalendarEvent, "id">) => { created: boolean; movedTask: boolean; eventId?: string; message?: string };
@@ -126,13 +183,15 @@ type State = {
     eventId: string,
     updates: Pick<CalendarEvent, "title" | "start" | "durationMinutes" | "kind" | "project" | "colorIndex">
   ) => { updated: boolean; movedTask: boolean; message?: string };
-  scheduleTaskAt: (taskId: string, start: string) => void;
+  scheduleTaskAt: (taskId: string, start: string) => ScheduleAtOutcome;
   toggleComplete: (id: string) => void;
   markEventPromptAsked: (eventId: string, prompt: "focus" | "completion") => void;
   respondToEventPrompt: (eventId: string, prompt: "focus" | "completion", response: "started" | "skipped" | "expired" | "done" | "not_done") => void;
-  updateTask: (id: string, updates: Partial<Omit<Task, "id">>) => void;
-  updateTaskDeadline: (id: string, deadline?: string) => void;
-  removeTask: (id: string) => void;
+  updateTask: (id: string, updates: Partial<Omit<Task, "id">>) => TaskEditOutcome;
+  updateTaskDeadline: (id: string, deadline?: string) => TaskEditOutcome;
+  /** Removes the task and its blocks; returns a snapshot for Undo. */
+  removeTask: (id: string) => RemovedTaskSnapshot | null;
+  restoreTask: (snapshot: RemovedTaskSnapshot) => boolean;
   scheduleTask: (taskId: string, dayIndex: number, startMinutes: number, baseWeekMs?: number) => string | undefined;
   moveEvent: (eventId: string, dayIndex: number, startMinutes: number, baseWeekMs?: number) => void;
   unschedule: (eventId: string) => void;
@@ -144,12 +203,16 @@ type State = {
     startMinutes: number,
     durationMinutes: number
   ) => void;
-  planWeek: (baseWeekMs?: number) => { scheduledTaskCount: number; scheduledMinutes: number; unscheduled: string[] };
+  planWeek: (baseWeekMs?: number) => { scheduledTaskCount: number; scheduledMinutes: number; unscheduled: string[]; unscheduledMinutesByTask: Record<string, number>; late: string[]; lateMinutesByTask: Record<string, number> };
   applyPlanPreview: (baseWeekMs: number, blocks: Array<{ taskId: string; start: string; durationMinutes: number }>) => boolean;
   updatePlannerPreferences: (preferences: PlannerPreferences) => void;
-  ensureLunchEvents: (baseWeekMs?: number) => boolean;
-  createCommitment: (c: Omit<Commitment, "id">) => void;
+  /** noFitDays: ISO dates where no lunch fits — surface, never hide. */
+  ensureLunchEvents: (baseWeekMs?: number) => { added: boolean; noFitDays: string[] };
+  createCommitment: (c: Omit<Commitment, "id">) => string;
+  updateCommitment: (id: string, updates: Partial<Omit<Commitment, "id">>) => void;
   removeCommitment: (id: string) => void;
+  /** Materialise the next due occurrence of every commitment as a task. Idempotent. */
+  ensureCommitmentTasks: () => number;
   createInboxItem: (item: Omit<InboxItem, "id">) => string;
   updateInboxItem: (id: string, updates: Partial<Pick<InboxItem, "title" | "snippet" | "status">>) => void;
   removeInboxItem: (id: string) => void;
@@ -163,6 +226,19 @@ export type TaskOutcome = {
   unscheduledMinutes: number;
   reason?: "no-slot" | "outside-capacity" | "deadline-passed";
 };
+export type ScheduleAtOutcome = ScheduleAtPlan & {
+  eventId?: string;
+  /** Minutes auto-scheduled elsewhere for the part that did not fit at the requested time. */
+  remainderScheduledMinutes: number;
+};
+export type TaskEditOutcome = {
+  updated: boolean;
+  replanned: boolean;
+  removedBlockIds: string[];
+  scheduledMinutes: number;
+  unscheduledMinutes: number;
+};
+export type RemovedTaskSnapshot = { task: Task; events: CalendarEvent[] };
 export type ConflictReplanProposal = {
   overlaps: CalendarEvent[];
   details: CalendarOverlap[];
@@ -221,43 +297,6 @@ function mergeAdjacentTaskBlocks(events: CalendarEvent[], changedEventId: string
   return events.flatMap((event, index) => index === originalIndex ? [merged] : mergedIds.has(event.id) ? [] : [event]);
 }
 
-function nearestAvailableLunchStart(
-  preferredStart: Date,
-  day: Date,
-  preferences: PlannerPreferences,
-  events: CalendarEvent[]
-): Date | null {
-  const dayStart = new Date(day);
-  dayStart.setHours(0, 0, 0, 0);
-  const flexible = preferences.lunchMode !== "fixed";
-  const workStart = new Date(dayStart.getTime() + (flexible ? preferences.lunchWindowStartMinutes ?? 11*60+30 : preferences.workStartMinutes) * 60_000);
-  const workEnd = new Date(dayStart.getTime() + (flexible ? preferences.lunchWindowEndMinutes ?? 15*60 : preferences.workEndMinutes) * 60_000);
-  const durationMs = preferences.lunchDurationMinutes * 60_000;
-  const isAvailable = (start: Date) => {
-    const end = new Date(start.getTime() + durationMs);
-    if (start < workStart || end > workEnd) return false;
-    return !events.some((event) => {
-      const interval = calendarEventInterval(event);
-      if (!interval) return false;
-      const eventStart = new Date(interval.start - preferences.bufferMinutes * 60_000);
-      const eventEnd = new Date(interval.end + preferences.bufferMinutes * 60_000);
-      return start < eventEnd && end > eventStart;
-    });
-  };
-
-  for (let offset = 0; offset <= 12 * 60; offset += 30) {
-    const candidates = offset === 0
-      ? [preferredStart]
-      : [
-          new Date(preferredStart.getTime() + offset * 60_000),
-          new Date(preferredStart.getTime() - offset * 60_000),
-        ];
-    const available = candidates.find(isAvailable);
-    if (available) return available;
-  }
-  return null;
-}
-
 function newUuid() {
   return globalThis.crypto?.randomUUID?.() ?? `00000000-0000-4000-8000-${Date.now().toString(16).padStart(12, "0").slice(-12)}`;
 }
@@ -299,15 +338,18 @@ function focusEntityId(prefix: string) {
 function migratePersistedWorkspace(savedState: Partial<State>, currentState: State): State {
   const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   const entityId = (value: unknown) => typeof value === "string" && uuidPattern.test(value) ? value : newUuid();
-  const tasks = repairDuplicateIds(savedState.tasks ?? currentState.tasks, "t");
+  // Repair sync-poison / malformed rows on load instead of white-screening.
+  const sanitized = sanitizeLoadedWorkspaceLists(savedState);
+  const tasks = repairDuplicateIds(sanitized.tasks, "t");
   const taskIds = new Map(tasks.map((task) => [task.id, entityId(task.id)]));
-  const events = repairDuplicateIds(savedState.events ?? currentState.events, "e");
+  const events = repairDuplicateIds(sanitized.events, "e");
   const eventIds = new Map(events.map((event) => [event.id, event.kind === "lunch" ? lunchIdFor(new Date(event.start)) : entityId(event.id)]));
-  const commitments = repairDuplicateIds(savedState.commitments ?? currentState.commitments, "c");
+  const commitments = repairDuplicateIds(sanitized.commitments, "c");
   const commitmentIds = new Map(commitments.map((item) => [item.id, entityId(item.id)]));
   const focusRows = [...(savedState.focusHistory ?? currentState.focusHistory), ...(savedState.focusSession ? [savedState.focusSession] : [])];
   const focusIds = new Map(focusRows.map((session) => [session.id, entityId(session.id)]));
-  const thoughtIds = new Map((savedState.capturedDistractions ?? currentState.capturedDistractions).map((thought) => [thought.id, entityId(thought.id)]));
+  const savedThoughts = sanitized.capturedDistractions as unknown as CapturedDistraction[];
+  const thoughtIds = new Map(savedThoughts.map((thought) => [thought.id, entityId(thought.id)]));
   const migratedTasks = tasks.map((task) => ({
     ...task,
     id: taskIds.get(task.id)!,
@@ -325,14 +367,14 @@ function migratePersistedWorkspace(savedState: Partial<State>, currentState: Sta
     id: focusIds.get(session.id)!,
     taskId: session.taskId ? taskIds.get(session.taskId) ?? entityId(session.taskId) : undefined,
   }));
-  const migratedThoughts = (savedState.capturedDistractions ?? currentState.capturedDistractions).map((thought) => ({
+  const migratedThoughts = savedThoughts.map((thought) => ({
     ...thought,
     id: thoughtIds.get(thought.id)!,
     sessionId: thought.sessionId ? focusIds.get(thought.sessionId) ?? entityId(thought.sessionId) : undefined,
     taskId: thought.taskId ? taskIds.get(thought.taskId) ?? entityId(thought.taskId) : undefined,
     convertedTaskId: thought.convertedTaskId ? taskIds.get(thought.convertedTaskId) ?? entityId(thought.convertedTaskId) : undefined,
   }));
-  const migratedInboxItems = (savedState.inboxItems ?? currentState.inboxItems).map((item) => ({ ...item, id: entityId(item.id) }));
+  const migratedInboxItems = (sanitized.inboxItems as unknown as InboxItem[]).map((item) => ({ ...item, id: entityId(item.id) }));
   return {
     ...currentState,
     ...savedState,
@@ -344,10 +386,42 @@ function migratePersistedWorkspace(savedState: Partial<State>, currentState: Sta
     focusArtifact: savedState.focusArtifact ?? currentState.focusArtifact ?? "arc",
     capturedDistractions: migratedThoughts,
     inboxItems: migratedInboxItems,
-    assistantMessages: savedState.assistantMessages ?? currentState.assistantMessages,
+    assistantMessages: sanitized.assistantMessages as AssistantMessage[],
     firstPlan: savedState.firstPlan ?? currentState.firstPlan,
+    // Persisted open must not REOPEN the overlay on a fresh load (initial
+    // currentState.focusModeOpen is false, so reload still starts
+    // closed) — but a cross-tab rehydrate while THIS tab is mid-session
+    // must not slam it shut either (wave-2 QA P2 residual): forcing false
+    // on every merge raced the overlay's restore whenever any other store
+    // consumer rehydrated. Preserve open only when it is already open
+    // here AND the merged session is still live.
+    focusModeOpen: Boolean(
+      currentState.focusModeOpen &&
+      migratedSession &&
+      (migratedSession.status === "running" || migratedSession.status === "paused"),
+    ),
+    deletedGoogleEventIds: Array.isArray(savedState.deletedGoogleEventIds)
+      ? [...new Set(savedState.deletedGoogleEventIds.filter((id) => typeof id === "string" && id.length > 0 && id.length <= 1024))].slice(-1000)
+      : currentState.deletedGoogleEventIds,
     todayBackground: savedState.todayBackground ?? currentState.todayBackground,
   };
+}
+
+/**
+ * Tombstones for an event-list replacement (wave-2 QA P1 #6): EVERY path
+ * that removes Google-linked events must record their Google ids, or the
+ * next pull reimports them (delete-all/delete-last resurrection). Paths
+ * that replace `events` include this in their set() via
+ * `deletedGoogleEventIds: tombstonesFor(s, nextEvents)`.
+ */
+function tombstonesFor(
+  state: { events: CalendarEvent[]; deletedGoogleEventIds: string[] },
+  nextEvents: CalendarEvent[],
+): string[] {
+  return mergeGoogleTombstones(
+    state.deletedGoogleEventIds,
+    removedGoogleEventIds(state.events, nextEvents),
+  );
 }
 
 function lunchIdFor(date: Date) {
@@ -373,12 +447,22 @@ export const useStore = create<State>()(persist((set, get) => ({
   setFocusArtifact: (focusArtifact) => set({ focusArtifact }),
   focusModeOpen: false,
   setFocusModeOpen: (focusModeOpen) => set({ focusModeOpen }),
+  deletedGoogleEventIds: [],
+  clearDeletedGoogleEventIds: (confirmedIds) => {
+    if (!confirmedIds.length) return;
+    const confirmed = new Set(confirmedIds);
+    set((s) => ({ deletedGoogleEventIds: s.deletedGoogleEventIds.filter((id) => !confirmed.has(id)) }));
+  },
   capturedDistractions: [],
   inboxItems: [],
   assistantMessages: [],
-  appendAssistantMessage: (message) => set((state) => ({
-    assistantMessages: [...state.assistantMessages, { ...message, id: newUuid(), createdAt: Date.now() }].slice(-100),
-  })),
+  appendAssistantMessage: (message) => {
+    const content = sanitizeAssistantContent(message.content);
+    if (!content) return;
+    set((state) => ({
+      assistantMessages: [...state.assistantMessages, { role: message.role, content, id: newUuid(), createdAt: Date.now() }].slice(-100),
+    }));
+  },
   clearAssistantMessages: () => set({ assistantMessages: [] }),
   startFocusSession: (taskId, durationMinutes, kind = "focus") => {
     const { focusSession, tasks } = get();
@@ -446,7 +530,7 @@ export const useStore = create<State>()(persist((set, get) => ({
     return { focusSession: ended, focusHistory: recordFocusSession(state.focusHistory, ended), focusModeOpen: false };
   }),
   captureDistraction: (text, category = "thought") => {
-    const cleanText = text.trim();
+    const cleanText = sanitizeThoughtText(text);
     if (!cleanText) return "";
     const session = get().focusSession;
     const sessionId = session?.kind === "focus" ? session.id : undefined;
@@ -539,6 +623,8 @@ export const useStore = create<State>()(persist((set, get) => ({
       addedEvents: change.unavailableEvent ? [change.unavailableEvent] : [],
       proposedTaskEvents,
       atRiskTaskTitles: tasks.filter((task) => atRiskIds.has(task.id)).map((task) => task.title),
+      atRisk: tasks.filter((task) => atRiskIds.has(task.id)).map((task) => ({ title: task.title, unscheduledMinutes: plan.unscheduledMinutesByTask[task.id] ?? 0 })),
+      lateTaskTitles: tasks.filter((task) => plan.late.includes(task.id)).map((task) => task.title),
     };
   },
 
@@ -556,16 +642,25 @@ export const useStore = create<State>()(persist((set, get) => ({
         ...event,
         id: nextEntityId("e", usedIds),
       }));
+      const nextEvents = [...updatedEvents, ...additions];
       return {
         recoveryUndoEvents: state.events,
-        events: [...updatedEvents, ...additions],
+        events: nextEvents,
+        deletedGoogleEventIds: tombstonesFor(state, nextEvents),
       };
     }),
 
   undoDayRecovery: () => {
     const snapshot = get().recoveryUndoEvents;
     if (!snapshot) return false;
-    set({ events: snapshot, recoveryUndoEvents: null });
+    set((s) => {
+      const restoredGoogleIds = new Set(snapshot.map((e) => e.googleEventId).filter(Boolean) as string[]);
+      return {
+        events: snapshot,
+        recoveryUndoEvents: null,
+        deletedGoogleEventIds: tombstonesFor(s, snapshot).filter((id) => !restoredGoogleIds.has(id)),
+      };
+    });
     return true;
   },
 
@@ -575,20 +670,26 @@ export const useStore = create<State>()(persist((set, get) => ({
         preferences.lunchStartMinutes !== s.plannerPreferences.lunchStartMinutes ||
         preferences.lunchDurationMinutes !== s.plannerPreferences.lunchDurationMinutes ||
         preferences.lunchEnabled !== s.plannerPreferences.lunchEnabled || preferences.lunchMode !== s.plannerPreferences.lunchMode || preferences.lunchWindowStartMinutes !== s.plannerPreferences.lunchWindowStartMinutes || preferences.lunchWindowEndMinutes !== s.plannerPreferences.lunchWindowEndMinutes;
+      const nextEvents = lunchChanged
+        ? s.events.filter((event) => event.kind !== "lunch")
+        : s.events;
       return {
         plannerPreferences: preferences,
-        events: lunchChanged
-          ? s.events.filter((event) => event.kind !== "lunch")
-          : s.events,
+        events: nextEvents,
+        deletedGoogleEventIds: tombstonesFor(s, nextEvents),
       };
     }),
 
   ensureLunchEvents: (baseWeekMs) => {
     if (get().plannerPreferences.lunchEnabled === false || get().plannerPreferences.lunchMode === "off") {
-      set((s) => ({ events: s.events.filter((event) => event.kind !== "lunch") }));
-      return false;
+      set((s) => {
+        const nextEvents = s.events.filter((event) => event.kind !== "lunch");
+        return { events: nextEvents, deletedGoogleEventIds: tombstonesFor(s, nextEvents) };
+      });
+      return { added: false, noFitDays: [] };
     }
     let addedLunch = false;
+    const noFitDays: string[] = [];
     set((s) => {
       const baseWeek = baseWeekMs ? new Date(baseWeekMs) : weekStart();
       const activePlanningWeek = planningWeekStart(new Date());
@@ -633,7 +734,9 @@ export const useStore = create<State>()(persist((set, get) => ({
             event.origin !== "user";
           return !isBlockingCalendarEvent(event) || !isFutureMovableTask;
         });
-        const lunchStart = nearestAvailableLunchStart(
+        // Recurrence-expanded placement (lib/planner.ts): a daily shift
+        // blocks lunch every day, and null means no lunch fits that day.
+        const lunchStart = findLunchStart(
           preferredStart,
           day,
           s.plannerPreferences,
@@ -641,6 +744,7 @@ export const useStore = create<State>()(persist((set, get) => ({
         );
         if (!lunchStart) {
           if (existingLunch?.origin === "aevia") removedLunchIds.add(id);
+          noFitDays.push(`${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`);
           continue;
         }
         if (existingLunch) {
@@ -666,39 +770,131 @@ export const useStore = create<State>()(persist((set, get) => ({
         .map((event) => movedLunches.has(event.id) ? { ...event, start: movedLunches.get(event.id)! } : event);
       if (lunches.length === 0 && movedLunches.size === 0 && removedLunchIds.size === 0) return s;
       addedLunch = lunches.length > 0;
-      return { events: [...events, ...lunches] };
+      const nextEvents = [...events, ...lunches];
+      return { events: nextEvents, deletedGoogleEventIds: tombstonesFor(s, nextEvents) };
     });
-    return addedLunch;
+    return { added: addedLunch, noFitDays };
   },
 
-  createCommitment: (c) =>
+  createCommitment: (rawCommitment) => {
+    const c = sanitizeCommitmentInput(rawCommitment);
+    const usedIds = new Set(get().commitments.map((commitment) => commitment.id));
+    const id = nextEntityId("c", usedIds);
+    set((s) => ({ commitments: [{ id, ...c }, ...s.commitments] }));
+    // Materialise the next due occurrence as a real, planner-visible task.
+    get().ensureCommitmentTasks();
+    return id;
+  },
+
+  updateCommitment: (id, rawUpdates) => {
+    const updates = sanitizeCommitmentInput(rawUpdates);
+    const existing = get().commitments.find((c) => c.id === id);
+    if (!existing) return;
+    const cadenceChanged = updates.cadence !== undefined
+      && JSON.stringify(updates.cadence) !== JSON.stringify(existing.cadence);
     set((s) => {
-      const usedIds = new Set(s.commitments.map((commitment) => commitment.id));
+      const nextEvents = cadenceChanged
+        ? s.events.filter((e) => {
+            const owner = s.tasks.find((t) => t.id === e.taskId);
+            return !(owner?.commitmentId === id && !owner.completed);
+          })
+        : s.events;
       return {
-        commitments: [{ id: nextEntityId("c", usedIds), ...c }, ...s.commitments],
+        commitments: s.commitments.map((c) => c.id === id
+          ? { ...c, ...updates, lastMaterialisedOccurrence: cadenceChanged ? undefined : c.lastMaterialisedOccurrence }
+          : c),
+        // A cadence change invalidates the pending materialised task;
+        // other edits (title/minutes/project/notes/color) sync into it
+        // instead of leaving the pending occurrence stale.
+        tasks: cadenceChanged
+          ? s.tasks.filter((t) => !(t.commitmentId === id && !t.completed))
+          : s.tasks.map((t) => t.commitmentId === id && !t.completed
+            ? {
+                ...t,
+                title: updates.title ?? t.title,
+                durationMinutes: updates.estimatedMinutes ?? t.durationMinutes,
+                project: updates.project ?? t.project,
+                notes: updates.notes ?? t.notes,
+                colorIndex: updates.colorIndex ?? t.colorIndex,
+              }
+            : t),
+        events: nextEvents,
+        deletedGoogleEventIds: tombstonesFor(s, nextEvents),
+      };
+    });
+    get().ensureCommitmentTasks();
+  },
+
+  removeCommitment: (id) =>
+    set((s) => {
+      const pendingTaskIds = new Set(
+        s.tasks.filter((t) => t.commitmentId === id && !t.completed).map((t) => t.id),
+      );
+      const nextEvents = s.events.filter((e) => !e.taskId || !pendingTaskIds.has(e.taskId));
+      return {
+        commitments: s.commitments.filter((c) => c.id !== id),
+        // Completed occurrence history stays; pending materialised tasks go.
+        tasks: s.tasks.filter((t) => !pendingTaskIds.has(t.id)),
+        events: nextEvents,
+        deletedGoogleEventIds: tombstonesFor(s, nextEvents),
       };
     }),
 
-  removeCommitment: (id) =>
-    set((s) => ({
-      commitments: s.commitments.filter((c) => c.id !== id),
-    })),
+  ensureCommitmentTasks: () => {
+    let created = 0;
+    for (const commitment of get().commitments) {
+      const occurrence = nextCommitmentOccurrence(commitment.cadence);
+      const occurrenceIso = occurrence.toISOString();
+      if (commitment.lastMaterialisedOccurrence
+        && new Date(commitment.lastMaterialisedOccurrence) >= occurrence) continue;
+      // One pending occurrence at a time: an uncompleted materialised task
+      // (today's or an overdue earlier one) blocks piling up the next.
+      const alreadyThere = get().tasks.some(
+        (t) => t.commitmentId === commitment.id && !t.completed,
+      );
+      if (alreadyThere) continue;
+      if (!alreadyThere) {
+        get().createTask({
+          title: commitment.title,
+          durationMinutes: commitment.estimatedMinutes ?? 60,
+          deadline: occurrenceIso,
+          recurrence: { kind: "none" },
+          project: commitment.project,
+          notes: commitment.notes,
+          colorIndex: commitment.colorIndex,
+          commitmentId: commitment.id,
+          commitmentOccurrence: occurrenceIso,
+        });
+        created += 1;
+      }
+      set((s) => ({
+        commitments: s.commitments.map((c) => c.id === commitment.id
+          ? { ...c, lastMaterialisedOccurrence: occurrenceIso }
+          : c),
+      }));
+    }
+    return created;
+  },
 
   createInboxItem: (item) => {
     const usedIds = new Set(get().inboxItems.map((entry) => entry.id));
     const id = nextEntityId("c", usedIds);
-    set((state) => ({ inboxItems: [{ id, ...item }, ...state.inboxItems] }));
+    const clean = { ...item, title: sanitizeInboxTitle(item.title), snippet: item.snippet?.slice(0, 2000) };
+    set((state) => ({ inboxItems: [{ id, ...clean }, ...state.inboxItems] }));
     return id;
   },
-  updateInboxItem: (id, updates) => set((state) => ({ inboxItems: state.inboxItems.map((item) => item.id === id ? { ...item, ...updates } : item) })),
+  updateInboxItem: (id, updates) => set((state) => ({ inboxItems: state.inboxItems.map((item) => item.id === id ? { ...item, ...updates, title: updates.title !== undefined ? sanitizeInboxTitle(updates.title) : item.title, snippet: updates.snippet !== undefined ? updates.snippet.slice(0, 2000) : item.snippet } : item) })),
   removeInboxItem: (id) => set((state) => ({ inboxItems: state.inboxItems.filter((item) => item.id !== id) })),
 
   clearPlan: () =>
-    set({
+    set((s) => ({
       tasks: [],
       events: [],
       recoveryUndoEvents: null,
-    }),
+      // Delete-all must tombstone every Google-linked event, or the next
+      // pull reimports the whole plan (QA P1 #6).
+      deletedGoogleEventIds: tombstonesFor(s, []),
+    })),
 
   scheduleTaskBeforeDeadline: (taskId) => {
     const { tasks, plannerPreferences } = get();
@@ -722,10 +918,17 @@ export const useStore = create<State>()(persist((set, get) => ({
         )
         .reduce((sum, event) => sum + event.durationMinutes, 0);
 
+    // Cap the horizon: a far-future deadline must not loop week-by-week
+    // for years materialising lunch events (2035 ≈ 2,350 events).
+    const horizonWeek = addDays(planningWeekStart(now), 7 * 26);
+    let weeksSearched = 0;
     while (
       targetWeek <= deadlineWeek &&
+      targetWeek <= horizonWeek &&
+      weeksSearched < 27 &&
       futureScheduledMinutes() < task.durationMinutes
     ) {
+      weeksSearched += 1;
       const earliestSlot = new Date(targetWeek);
       earliestSlot.setHours(0, 0, 0, 0);
       earliestSlot.setMinutes(plannerPreferences.workStartMinutes);
@@ -737,7 +940,6 @@ export const useStore = create<State>()(persist((set, get) => ({
       }
       if (deadline <= earliestSlot) break;
 
-      get().ensureLunchEvents(targetWeek.getTime());
       const usedIds = new Set([
         ...get().events.map((event) => event.id),
         ...plannedEvents.map((event) => event.id),
@@ -749,6 +951,7 @@ export const useStore = create<State>()(persist((set, get) => ({
         now,
         targetWeek
       );
+      if (plan.blocks.length > 0) get().ensureLunchEvents(targetWeek.getTime());
       for (const block of plan.blocks) {
         const event: CalendarEvent = {
           id: nextEntityId("e", usedIds),
@@ -771,7 +974,8 @@ export const useStore = create<State>()(persist((set, get) => ({
     }
   },
 
-  createTask: (t, options) => {
+  createTask: (rawTask, options) => {
+    const t = sanitizeTaskInput(rawTask);
     const usedIds = new Set(get().tasks.map((task) => task.id));
     const id = nextEntityId("t", usedIds);
     set((s) => ({ tasks: [{ id, ...t }, ...s.tasks] }));
@@ -797,7 +1001,11 @@ export const useStore = create<State>()(persist((set, get) => ({
   },
   undoPlacement: (eventIds) => { get().deleteEvents(eventIds); },
 
-  createEvent: (e) => {
+  createEvent: (rawEvent) => {
+    const e = sanitizeEventInput(rawEvent);
+    if (!Number.isFinite(new Date(e.start).getTime())) {
+      return { created: false, movedTask: false, eventId: "", message: "That event start time isn’t a valid date." };
+    }
     const result = { created: true, movedTask: false, eventId: "", message: undefined as string | undefined };
     set((s) => {
       const usedIds = new Set(s.events.map((event) => event.id));
@@ -923,7 +1131,7 @@ export const useStore = create<State>()(persist((set, get) => ({
       );
       if (stillConflicts) return s;
       applied = true;
-      return { events: nextEvents };
+      return { events: nextEvents, deletedGoogleEventIds: tombstonesFor(s, nextEvents) };
     });
     return applied;
   },
@@ -932,7 +1140,10 @@ export const useStore = create<State>()(persist((set, get) => ({
     const createdIds: string[] = [];
     set((s) => {
       const usedIds = new Set(s.events.map((event) => event.id));
-      const newEvents = eventsToAdd.map((event) => {
+      const newEvents = eventsToAdd
+        .map((event) => sanitizeEventInput(event))
+        .filter((event) => Number.isFinite(new Date(event.start).getTime()))
+        .map((event) => {
         const id = nextEntityId("e", usedIds);
         createdIds.push(id);
         return { id, ...event };
@@ -954,12 +1165,14 @@ export const useStore = create<State>()(persist((set, get) => ({
         taskId = nextEntityId("t", new Set(tasks.map((task) => task.id)));
         tasks = [{
           id: taskId,
+          ...sanitizeTaskInput({
           title: event.title,
           durationMinutes: event.durationMinutes,
           deadline: event.start,
           recurrence: { kind: "none" },
           project: event.project ?? "personal",
           colorIndex: event.colorIndex,
+          }),
         }, ...tasks];
       } else if (kind !== "task") {
         const hasOtherActiveTaskSession = taskId && state.events.some((item) =>
@@ -1014,12 +1227,14 @@ export const useStore = create<State>()(persist((set, get) => ({
         taskIdByEventId.set(event.id, taskId);
         createdTasks.push({
           id: taskId,
+          ...sanitizeTaskInput({
           title: event.title,
           durationMinutes: event.durationMinutes,
           deadline: event.start,
           recurrence: { kind: "none" },
           project: event.project ?? "personal",
           colorIndex: event.colorIndex,
+          }),
         });
       }
       return {
@@ -1032,7 +1247,11 @@ export const useStore = create<State>()(persist((set, get) => ({
     });
   },
 
-  updateEvent: (eventId, updates) => {
+  updateEvent: (eventId, rawUpdates) => {
+    const updates = sanitizeEventInput(rawUpdates);
+    if (updates.start !== undefined && !Number.isFinite(new Date(updates.start).getTime())) {
+      return { updated: false, movedTask: false, message: "That event start time isn’t a valid date." };
+    }
     const result = { updated: false, movedTask: false, message: undefined as string | undefined };
     set((s) => {
       const current = s.events.find((event) => event.id === eventId);
@@ -1052,56 +1271,123 @@ export const useStore = create<State>()(persist((set, get) => ({
                 }
               : event
           );
-      return { events: mergeAdjacentTaskBlocks(updatedEvents, eventId) };
+      const nextEvents = mergeAdjacentTaskBlocks(updatedEvents, eventId);
+      return { events: nextEvents, deletedGoogleEventIds: tombstonesFor(s, nextEvents) };
     });
     return result;
   },
 
-  scheduleTaskAt: (taskId, start) =>
-    set((s) => {
-      const task = s.tasks.find((item) => item.id === taskId);
-      if (!task) return s;
-      const alreadyScheduled = s.events
-        .filter((event) => event.taskId === taskId && isBlockingCalendarEvent(event))
+  scheduleTaskAt: (taskId, start) => {
+    const task = get().tasks.find((item) => item.id === taskId);
+    if (!task) {
+      return { ok: false, blockMinutes: 0, remainderMinutes: 0, remainderScheduledMinutes: 0, reason: "not-found" as const, message: "This task no longer exists." };
+    }
+    if (task.completed) {
+      return { ok: false, blockMinutes: 0, remainderMinutes: 0, remainderScheduledMinutes: 0, reason: "completed" as const, message: "This task is already completed." };
+    }
+    const now = new Date();
+    const alreadyScheduled = get().events
+      .filter((event) => event.taskId === taskId && isBlockingCalendarEvent(event) && new Date(event.start) >= now)
+      .reduce((sum, event) => sum + event.durationMinutes, 0);
+    const startMs = new Date(start).getTime();
+    const busy = Number.isFinite(startMs)
+      ? expandCalendarEventOccurrences(get().events, startMs, startMs + MAX_FOCUS_BLOCK_MINUTES * 60_000)
+          .filter((occurrence) => isBlockingCalendarEvent(occurrence.event))
+          .map((occurrence) => ({ startMs: occurrence.start, endMs: occurrence.end, title: occurrence.event.title }))
+      : [];
+    const plan = planScheduleAt({
+      startIso: start,
+      now,
+      deadline: task.deadline,
+      durationMinutes: task.durationMinutes,
+      alreadyScheduledMinutes: alreadyScheduled,
+      maxBlockMinutes: MAX_FOCUS_BLOCK_MINUTES,
+      busy,
+    });
+    if (!plan.ok) return { ...plan, remainderScheduledMinutes: 0 };
+    const usedIds = new Set(get().events.map((event) => event.id));
+    const eventId = nextEntityId("e", usedIds);
+    set((state) => ({
+      events: [...state.events, {
+        id: eventId,
+        title: task.title,
+        start: new Date(start).toISOString(),
+        durationMinutes: plan.blockMinutes,
+        kind: "task" as const,
+        project: task.project,
+        taskId: task.id,
+        colorIndex: task.colorIndex ?? 3,
+        locked: true,
+        origin: "user" as const,
+      }],
+    }));
+    // Schedule the remainder instead of silently dropping it, then report
+    // the honest total outcome to the caller for its toast.
+    let remainderScheduledMinutes = 0;
+    if (plan.remainderMinutes > 0) {
+      const beforeIds = new Set(get().events.map((event) => event.id));
+      if (task.deadline) get().scheduleTaskBeforeDeadline(taskId);
+      else get().scheduleUnscheduledTask(taskId);
+      remainderScheduledMinutes = get().events
+        .filter((event) => event.taskId === taskId && !beforeIds.has(event.id) && !event.cancelled)
         .reduce((sum, event) => sum + event.durationMinutes, 0);
-      const durationMinutes = Math.min(
-        task.durationMinutes - alreadyScheduled,
-        MAX_FOCUS_BLOCK_MINUTES
-      );
-      if (durationMinutes <= 0) return s;
-      const usedIds = new Set(s.events.map((event) => event.id));
-      return {
-        events: [...s.events, {
-          id: nextEntityId("e", usedIds),
-          title: task.title,
-          start,
-          durationMinutes,
-          kind: "task" as const,
-          project: task.project,
-          taskId: task.id,
-          colorIndex: task.colorIndex ?? 3,
-          locked: true,
-          origin: "user" as const,
-        }],
-      };
-    }),
+    }
+    const unscheduled = plan.remainderMinutes - remainderScheduledMinutes;
+    return {
+      ...plan,
+      eventId,
+      remainderScheduledMinutes,
+      message: unscheduled > 0
+        ? `Placed ${plan.blockMinutes + remainderScheduledMinutes}m of ${task.durationMinutes}m; ${unscheduled}m still needs a slot.`
+        : `Placed ${plan.blockMinutes + remainderScheduledMinutes}m${plan.remainderMinutes > 0 ? " (split across sessions)" : ""}.`,
+    };
+  },
 
   toggleComplete: (id) => {
     const task = get().tasks.find((item) => item.id === id);
     if (!task) return;
     const completing = !task.completed;
     const now = Date.now();
+    // Reopening withdraws the spawned next occurrence (if still pending)
+    // so the series does not duplicate.
+    const spawnToWithdraw = !completing && task.spawnedNextTaskId
+      ? get().tasks.find((t) => t.id === task.spawnedNextTaskId && !t.completed)
+      : undefined;
+    // Reopening a commitment occurrence withdraws the pending next
+    // occurrence(s) completion created — otherwise two pendings pile up
+    // and grow on every complete/reopen cycle (QA P2).
+    const commitmentWithdrawals = !completing
+      ? commitmentOccurrencesToWithdraw(get().tasks, task)
+      : [];
+    const withdrawTaskIds = new Set([
+      ...(spawnToWithdraw ? [spawnToWithdraw.id] : []),
+      ...commitmentWithdrawals.map((t) => t.id),
+    ]);
     set((s) => ({
-      tasks: s.tasks.map((item) =>
-        item.id === id ? { ...item, completed: completing, completedAt: completing ? new Date(now).toISOString() : undefined } : item
-      ),
-      events: s.events.map((event) => {
+      tasks: s.tasks
+        .filter((item) => !withdrawTaskIds.has(item.id))
+        .map((item) =>
+          item.id === id ? { ...item, completed: completing, completedAt: completing ? new Date(now).toISOString() : undefined, spawnedNextTaskId: completing ? item.spawnedNextTaskId : undefined } : item
+        ),
+      events: s.events
+        .filter((event) => !event.taskId || !withdrawTaskIds.has(event.taskId))
+        .map((event) => {
         if (event.taskId !== id) return event;
         if (completing && event.completionPromptAskedAt && !event.completionPromptResponse) {
           event = { ...event, completionPromptResponse: "done" };
         }
         if (!completing) {
+          // Restore only future blocks that still fit: restoring past or
+          // now-overlapping blocks unconditionally recreated phantom time.
           if (event.cancelledByTaskCompletion) {
+            const start = new Date(event.start).getTime();
+            const end = start + event.durationMinutes * 60_000;
+            const overlaps = s.events.some((other) => {
+              if (other.id === event.id || !isBlockingCalendarEvent(other)) return false;
+              const otherStart = new Date(other.start).getTime();
+              return start < otherStart + other.durationMinutes * 60_000 && end > otherStart;
+            });
+            if (start < now || overlaps) return { ...event, cancelledByTaskCompletion: undefined };
             return { ...event, cancelled: false, cancelledByTaskCompletion: undefined };
           }
           if (event.taskCompletionOriginalDurationMinutes !== undefined) {
@@ -1118,7 +1404,84 @@ export const useStore = create<State>()(persist((set, get) => ({
         if (elapsedMinutes < 1) return { ...event, cancelled: true, cancelledByTaskCompletion: true };
         return { ...event, durationMinutes: elapsedMinutes, taskCompletionOriginalDurationMinutes: event.durationMinutes };
       }),
+      deletedGoogleEventIds: tombstonesFor(
+        s,
+        s.events.filter((event) => !event.taskId || !withdrawTaskIds.has(event.taskId)),
+      ),
+      // Reopened occurrence is again the latest materialised one, so
+      // ensureCommitmentTasks does not immediately re-create the next.
+      commitments: commitmentWithdrawals.length && task.commitmentId
+        ? s.commitments.map((c) => c.id === task.commitmentId
+          ? { ...c, lastMaterialisedOccurrence: task.commitmentOccurrence }
+          : c)
+        : s.commitments,
     }));
+
+    if (!completing) return;
+
+    // Recurring tasks spawn their next occurrence instead of dying.
+    const recurrence = normalizeRecurrence(task.recurrence, task.deadline ? new Date(task.deadline) : null);
+    if (recurrence.kind !== "none") {
+      const nextDeadline = nextRecurrenceDeadline({ recurrence, deadline: task.deadline }, new Date(now));
+      if (nextDeadline) {
+        const spawnId = deterministicSpawnId(task.id, nextDeadline.toISOString());
+        if (!get().tasks.some((t) => t.id === spawnId)) {
+          set((s) => ({
+            tasks: [{
+              ...task,
+              id: spawnId,
+              recurrence,
+              deadline: nextDeadline.toISOString(),
+              completed: false,
+              completedAt: undefined,
+              spawnedNextTaskId: undefined,
+              sourceDistractionId: undefined,
+              commitmentId: undefined,
+              commitmentOccurrence: undefined,
+            }, ...s.tasks.map((t) => t.id === id ? { ...t, spawnedNextTaskId: spawnId } : t)],
+          }));
+          get().scheduleTaskBeforeDeadline(spawnId);
+        }
+      }
+    }
+
+    // Commitment occurrences roll forward to the next due date.
+    if (task.commitmentId && task.commitmentOccurrence) {
+      const commitment = get().commitments.find((c) => c.id === task.commitmentId);
+      if (commitment) {
+        const dayAfter = new Date(task.commitmentOccurrence);
+        dayAfter.setDate(dayAfter.getDate() + 1);
+        let occurrence = nextCommitmentOccurrence(commitment.cadence, dayAfter);
+        const todayStart = new Date();
+        todayStart.setHours(0, 0, 0, 0);
+        while (occurrence < todayStart) {
+          const nextDay = new Date(occurrence);
+          nextDay.setDate(nextDay.getDate() + 1);
+          occurrence = nextCommitmentOccurrence(commitment.cadence, nextDay);
+        }
+        const occurrenceIso = occurrence.toISOString();
+        // One pending occurrence at a time: any uncompleted materialised
+        // task (not just this exact occurrence) blocks creating another.
+        if (!get().tasks.some((t) => t.commitmentId === commitment.id && !t.completed)) {
+          get().createTask({
+            title: commitment.title,
+            durationMinutes: commitment.estimatedMinutes ?? task.durationMinutes,
+            deadline: occurrenceIso,
+            recurrence: { kind: "none" },
+            project: commitment.project,
+            notes: commitment.notes,
+            colorIndex: commitment.colorIndex,
+            commitmentId: commitment.id,
+            commitmentOccurrence: occurrenceIso,
+          });
+        }
+        set((s) => ({
+          commitments: s.commitments.map((c) => c.id === commitment.id
+            ? { ...c, lastMaterialisedOccurrence: occurrenceIso }
+            : c),
+        }));
+      }
+    }
   },
 
   markEventPromptAsked: (eventId, prompt) =>
@@ -1135,29 +1498,119 @@ export const useStore = create<State>()(persist((set, get) => ({
         : { ...event, completionPromptResponse: response as "done" | "not_done" }),
     })),
 
-  updateTask: (id, updates) =>
-    set((s) => ({
-      tasks: s.tasks.map((task) => task.id === id ? { ...task, ...updates } : task),
-      events: s.events.map((event) => event.taskId === id ? {
-        ...event,
-        title: updates.title ?? event.title,
-        project: updates.project ?? event.project,
-        colorIndex: updates.colorIndex ?? event.colorIndex,
-      } : event),
-    })),
+  updateTask: (id, rawUpdates) => {
+    const existing = get().tasks.find((task) => task.id === id);
+    if (!existing) return { updated: false, replanned: false, removedBlockIds: [], scheduledMinutes: 0, unscheduledMinutes: 0 };
+    const updates = sanitizeTaskInput(rawUpdates);
+    // Recurrence day fields anchor on the (possibly new) deadline.
+    if (updates.recurrence !== undefined) {
+      const anchor = updates.deadline ?? existing.deadline;
+      updates.recurrence = normalizeRecurrence(updates.recurrence, anchor ? new Date(anchor) : null);
+    }
+    const scheduleRelevantChange = !existing.completed && (
+      (updates.durationMinutes !== undefined && updates.durationMinutes !== existing.durationMinutes)
+      || (updates.deadline !== undefined && updates.deadline !== existing.deadline)
+      || ("deadline" in rawUpdates && rawUpdates.deadline === undefined && existing.deadline !== undefined)
+      || (updates.focusBlockMinutes !== undefined && updates.focusBlockMinutes !== existing.focusBlockMinutes)
+      || (updates.splitPreference !== undefined && updates.splitPreference !== existing.splitPreference)
+    );
+    const now = new Date();
+    // Future Aevia-placed blocks are replanned; user-locked blocks stay.
+    const removedBlockIds = scheduleRelevantChange
+      ? get().events
+          .filter((event) => event.taskId === id && event.origin === "aevia" && !event.locked
+            && !event.cancelled && new Date(event.start) >= now)
+          .map((event) => event.id)
+      : [];
+    const removed = new Set(removedBlockIds);
+    set((s) => {
+      const nextEvents = s.events
+        .filter((event) => !removed.has(event.id))
+        .map((event) => event.taskId === id ? {
+          ...event,
+          title: updates.title ?? event.title,
+          project: updates.project ?? event.project,
+          colorIndex: updates.colorIndex ?? event.colorIndex,
+        } : event);
+      return {
+        tasks: s.tasks.map((task) => task.id === id ? { ...task, ...updates } : task),
+        events: nextEvents,
+        deletedGoogleEventIds: tombstonesFor(s, nextEvents),
+      };
+    });
+    if (!scheduleRelevantChange) {
+      return { updated: true, replanned: false, removedBlockIds, scheduledMinutes: 0, unscheduledMinutes: 0 };
+    }
+    const task = get().tasks.find((item) => item.id === id)!;
+    // Minutes already spent (past blocks) or pinned by the user count
+    // toward the new duration; only the remainder is replanned.
+    const countedMinutes = get().events
+      .filter((event) => event.taskId === id && isBlockingCalendarEvent(event))
+      .reduce((sum, event) => sum + event.durationMinutes, 0);
+    const beforeIds = new Set(get().events.map((event) => event.id));
+    if (task.deadline && new Date(task.deadline) > now) get().scheduleTaskBeforeDeadline(id);
+    else if (!task.deadline) get().scheduleUnscheduledTask(id);
+    // Trim any over-placement (planner counts future blocks only, so past
+    // sessions could otherwise double-count after a shrink).
+    let budget = Math.max(0, task.durationMinutes - countedMinutes);
+    const additions = get().events
+      .filter((event) => event.taskId === id && !beforeIds.has(event.id) && !event.cancelled)
+      .sort((a, b) => a.start.localeCompare(b.start));
+    const trimIds = new Set<string>();
+    let scheduledMinutes = 0;
+    for (const block of additions) {
+      if (budget <= 0) { trimIds.add(block.id); continue; }
+      if (block.durationMinutes > budget) {
+        set((s) => ({ events: s.events.map((event) => event.id === block.id ? { ...event, durationMinutes: budget } : event) }));
+        scheduledMinutes += budget;
+        budget = 0;
+      } else {
+        scheduledMinutes += block.durationMinutes;
+        budget -= block.durationMinutes;
+      }
+    }
+    if (trimIds.size) set((s) => {
+      const nextEvents = s.events.filter((event) => !trimIds.has(event.id));
+      return { events: nextEvents, deletedGoogleEventIds: tombstonesFor(s, nextEvents) };
+    });
+    return {
+      updated: true,
+      replanned: true,
+      removedBlockIds,
+      scheduledMinutes,
+      unscheduledMinutes: Math.max(0, task.durationMinutes - countedMinutes - scheduledMinutes),
+    };
+  },
 
-  updateTaskDeadline: (id, deadline) =>
-    set((s) => ({
-      tasks: s.tasks.map((task) =>
-        task.id === id ? { ...task, deadline } : task
-      ),
-    })),
+  updateTaskDeadline: (id, deadline) => get().updateTask(id, { deadline }),
 
-  removeTask: (id) =>
+  removeTask: (id) => {
+    const task = get().tasks.find((t) => t.id === id);
+    if (!task) return null;
+    const events = get().events.filter((e) => e.taskId === id);
+    set((s) => {
+      const nextEvents = s.events.filter((e) => e.taskId !== id);
+      return {
+        tasks: s.tasks.filter((t) => t.id !== id),
+        events: nextEvents,
+        deletedGoogleEventIds: tombstonesFor(s, nextEvents),
+        focusSession: s.focusSession?.taskId === id ? { ...s.focusSession, taskId: undefined } : s.focusSession,
+      };
+    });
+    return { task, events };
+  },
+
+  restoreTask: (snapshot) => {
+    if (get().tasks.some((t) => t.id === snapshot.task.id)) return false;
+    const existingEventIds = new Set(get().events.map((e) => e.id));
+    const restoredGoogleIds = new Set(snapshot.events.map((e) => e.googleEventId).filter(Boolean) as string[]);
     set((s) => ({
-      tasks: s.tasks.filter((t) => t.id !== id),
-      events: s.events.filter((e) => e.taskId !== id),
-    })),
+      tasks: [snapshot.task, ...s.tasks],
+      events: [...s.events, ...snapshot.events.filter((e) => !existingEventIds.has(e.id))],
+      deletedGoogleEventIds: s.deletedGoogleEventIds.filter((id) => !restoredGoogleIds.has(id)),
+    }));
+    return true;
+  },
 
   scheduleTask: (taskId, dayIndex, startMinutes, baseWeekMs) =>
     (() => {
@@ -1208,18 +1661,29 @@ export const useStore = create<State>()(persist((set, get) => ({
               }
             : item
         );
-      return { events: mergeAdjacentTaskBlocks(movedEvents, eventId) };
+      const nextEvents = mergeAdjacentTaskBlocks(movedEvents, eventId);
+      return { events: nextEvents, deletedGoogleEventIds: tombstonesFor(s, nextEvents) };
     }),
 
   unschedule: (eventId) =>
-    set((s) => ({
-      events: s.events.filter((e) => e.id !== eventId),
-    })),
+    set((s) => {
+      const removed = s.events.find((e) => e.id === eventId);
+      return {
+        events: s.events.filter((e) => e.id !== eventId),
+        deletedGoogleEventIds: removed?.googleEventId
+          ? [...new Set([...s.deletedGoogleEventIds, removed.googleEventId])].slice(-1000)
+          : s.deletedGoogleEventIds,
+      };
+    }),
 
   deleteEvents: (eventIds) => {
     const ids = new Set(eventIds);
     set((s) => ({
       events: s.events.filter((event) => !ids.has(event.id)),
+      deletedGoogleEventIds: [...new Set([
+        ...s.deletedGoogleEventIds,
+        ...s.events.filter((event) => ids.has(event.id) && event.googleEventId).map((event) => event.googleEventId!),
+      ])].slice(-1000),
     }));
   },
 
@@ -1293,28 +1757,30 @@ export const useStore = create<State>()(persist((set, get) => ({
     );
     set((s) => {
       const usedIds = new Set(s.events.map((event) => event.id));
-      return {
-        events: [
-          ...stableEvents,
-          ...fallbackEvents,
-          ...acceptedBlocks.map((block) => ({
-            id: nextEntityId("e", usedIds),
-            title: block.task.title,
-            start: block.start,
-            durationMinutes: block.durationMinutes,
-            kind: "task" as const,
-            project: block.task.project,
-            taskId: block.task.id,
-            colorIndex: block.task.colorIndex ?? 3,
-            origin: "aevia" as const,
-          })),
-        ],
-      };
+      const nextEvents = [
+        ...stableEvents,
+        ...fallbackEvents,
+        ...acceptedBlocks.map((block) => ({
+          id: nextEntityId("e", usedIds),
+          title: block.task.title,
+          start: block.start,
+          durationMinutes: block.durationMinutes,
+          kind: "task" as const,
+          project: block.task.project,
+          taskId: block.task.id,
+          colorIndex: block.task.colorIndex ?? 3,
+          origin: "aevia" as const,
+        })),
+      ];
+      return { events: nextEvents, deletedGoogleEventIds: tombstonesFor(s, nextEvents) };
     });
     return {
       scheduledTaskCount: new Set(acceptedBlocks.map((block) => block.task.id)).size,
       scheduledMinutes: acceptedBlocks.reduce((sum, block) => sum + block.durationMinutes, 0),
       unscheduled: plan.unscheduled,
+      unscheduledMinutesByTask: plan.unscheduledMinutesByTask,
+      late: plan.late,
+      lateMinutesByTask: plan.lateMinutesByTask,
     };
   },
   applyPlanPreview: (baseWeekMs, proposedBlocks) => {
@@ -1340,30 +1806,29 @@ export const useStore = create<State>()(persist((set, get) => ({
     const fallbackEvents = managedEvents.filter((event) => event.taskId && unscheduledIds.has(event.taskId));
     set((state) => {
       const usedIds = new Set(state.events.map((event) => event.id));
-      return {
-        events: [
-          ...stableEvents,
-          ...fallbackEvents,
-          ...plan.blocks.filter((block) => !unscheduledIds.has(block.task.id)).map((block) => ({
-            id: nextEntityId("e", usedIds),
-            title: block.task.title,
-            start: block.start,
-            durationMinutes: block.durationMinutes,
-            kind: "task" as const,
-            project: block.task.project,
-            taskId: block.task.id,
-            colorIndex: block.task.colorIndex ?? 3,
-            origin: "aevia" as const,
-          })),
-        ],
-      };
+      const nextEvents = [
+        ...stableEvents,
+        ...fallbackEvents,
+        ...plan.blocks.filter((block) => !unscheduledIds.has(block.task.id)).map((block) => ({
+          id: nextEntityId("e", usedIds),
+          title: block.task.title,
+          start: block.start,
+          durationMinutes: block.durationMinutes,
+          kind: "task" as const,
+          project: block.task.project,
+          taskId: block.task.id,
+          colorIndex: block.task.colorIndex ?? 3,
+          origin: "aevia" as const,
+        })),
+      ];
+      return { events: nextEvents, deletedGoogleEventIds: tombstonesFor(state, nextEvents) };
     });
     return true;
   },
   scheduleUnscheduledTask: (taskId) => {
     const now = new Date();
     const task = get().tasks.find((item) => item.id === taskId && !item.completed);
-    if (!task) return { scheduled: false, scheduledMinutes: 0, unscheduledMinutes: 0, placedBlocks: [] };
+    if (!task) return { scheduled: false, scheduledMinutes: 0, unscheduledMinutes: 0, lateMinutes: 0, placedBlocks: [] };
 
     const targetWeek = planningWeekStart(now);
     get().ensureLunchEvents(targetWeek.getTime());
@@ -1372,7 +1837,7 @@ export const useStore = create<State>()(persist((set, get) => ({
     if (plan.blocks.length === 0) {
       const already = events.filter((e) => e.taskId === taskId && !e.cancelled && new Date(e.start) >= now)
         .reduce((sum, e) => sum + e.durationMinutes, 0);
-      return { scheduled: false, scheduledMinutes: 0, unscheduledMinutes: Math.max(0, task.durationMinutes - already), placedBlocks: [] };
+      return { scheduled: false, scheduledMinutes: 0, unscheduledMinutes: plan.unscheduledMinutesByTask[taskId] ?? Math.max(0, task.durationMinutes - already), lateMinutes: plan.lateMinutesByTask[taskId] ?? 0, placedBlocks: [] };
     }
 
     const usedIds = new Set(events.map((event) => event.id));
@@ -1395,6 +1860,7 @@ export const useStore = create<State>()(persist((set, get) => ({
       scheduled: scheduledMinutes > 0,
       scheduledMinutes,
       unscheduledMinutes: Math.max(0, task.durationMinutes - already - scheduledMinutes),
+      lateMinutes: plan.lateMinutesByTask[taskId] ?? 0,
       placedBlocks: additions.map((e) => ({ id: e.id, start: e.start, durationMinutes: e.durationMinutes })),
     };
   },
@@ -1403,4 +1869,9 @@ export const useStore = create<State>()(persist((set, get) => ({
   storage: createJSONStorage(() => accountScopedStorage),
   skipHydration: true,
   merge: (persistedState, currentState) => migratePersistedWorkspace(persistedState as Partial<State>, currentState),
+  partialize: (state) => {
+    const persisted: Partial<State> = { ...state };
+    delete persisted.focusModeOpen;
+    return persisted as State;
+  },
 }));

@@ -1,6 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { parseAuthLink } from "@/lib/auth-link";
+import { hasRecordedAcceptance } from "@/components/auth/terms-acceptance";
+import { routeAfterAuth } from "@/lib/onboarding-gate";
 
 function fail(request: NextRequest) {
   const signIn = new URL("/signin", request.url);
@@ -12,15 +14,39 @@ function success(request: NextRequest, next: string) {
   response.cookies.set("aevia-auth-reveal", "1", { path: "/", maxAge: 30, sameSite: "lax" });
   return response;
 }
+// 18+/Terms gate: Google sign-in and email-link returns with no recorded
+// acceptance go through the declaration step first. Email signups record
+// acceptance at signUp, so they pass straight through. The gate lives on
+// /signup (a public route AppShell exempts); a new /auth/* page would
+// render ComingSoon. Unknown metadata (lookup failure) also gates — the
+// gate page re-checks client-side and passes recorded users through.
+function successOrGate(
+  request: NextRequest,
+  next: string,
+  user: { app_metadata?: Record<string, unknown>; user_metadata?: Record<string, unknown>; created_at?: string } | null,
+) {
+  // Onboarding gate (item 12): a new Google/email user who never finished
+  // onboarding goes through /onboarding once (which also fires the
+  // once-only founder welcome), whatever entry path they arrived by.
+  // Recovery/reset destinations are never hijacked (routeAfterAuth).
+  const destination = user ? routeAfterAuth(next, user.user_metadata, user.created_at) : next;
+  if (user && hasRecordedAcceptance(user.app_metadata, user.user_metadata)) {
+    return success(request, destination);
+  }
+  const gate = new URL("/signup", request.url);
+  gate.searchParams.set("acceptTerms", "1");
+  gate.searchParams.set("next", destination);
+  return NextResponse.redirect(gate, 303);
+}
 const esc = (v: string) => v.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
-async function alreadySignedIn() {
+async function currentUser() {
   try {
     const supabase = await createClient();
     const { data } = await supabase.auth.getUser();
-    return Boolean(data.user);
+    return data.user;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -28,15 +54,17 @@ export async function GET(request: NextRequest) {
   const link = parseAuthLink(request.nextUrl.searchParams);
   // A confirmation link is one-time. If the account is already confirmed and
   // signed in (e.g. via Google or the email code), the token will read as
-  // invalid/expired — that is success, not an error. Send them onward.
-  if (link.kind !== "invalid" && (await alreadySignedIn())) {
-    return success(request, link.next);
+  // invalid/expired — that is success, not an error. Send them onward
+  // (through the acceptance gate if unrecorded).
+  if (link.kind !== "invalid") {
+    const user = await currentUser();
+    if (user) return successOrGate(request, link.next, user);
   }
   if (link.kind === "code") {
     try {
       const supabase = await createClient();
       const { error } = await supabase.auth.exchangeCodeForSession(link.code);
-      if (!error) return success(request, link.next);
+      if (!error) return successOrGate(request, link.next, await currentUser());
     } catch {}
     return fail(request);
   }
@@ -58,15 +86,17 @@ export async function POST(request: NextRequest) {
   }
   const link = parseAuthLink(params);
   if (link.kind !== "token_hash") return fail(request);
-  if (await alreadySignedIn()) return success(request, link.next);
+  const existing = await currentUser();
+  if (existing) return successOrGate(request, link.next, existing);
   try {
     const supabase = await createClient();
     const { error } = await supabase.auth.verifyOtp({ type: link.type, token_hash: link.tokenHash });
-    if (!error) return success(request, link.next);
+    if (!error) return successOrGate(request, link.next, await currentUser());
     // Log the failure class only — never the token — so auth logs can be
     // correlated with Supabase's own logs when a link is reported broken.
     console.error("auth confirm verify failed", { type: link.type, code: error.code, status: error.status });
-    if (await alreadySignedIn()) return success(request, link.next);
+    const user = await currentUser();
+    if (user) return successOrGate(request, link.next, user);
   } catch (error) {
     console.error("auth confirm verify threw", { type: link.type, name: error instanceof Error ? error.name : "unknown" });
   }

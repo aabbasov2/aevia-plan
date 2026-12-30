@@ -1,7 +1,8 @@
 "use client";
 
 import { useDraggable } from "@dnd-kit/core";
-import { GripVertical, Repeat } from "lucide-react";
+import { useState } from "react";
+import { GripVertical, Pencil, Repeat, Trash2 } from "lucide-react";
 import { addMinutes, format } from "date-fns";
 import { blockColor, PROJECTS } from "@/lib/projects";
 import { humanDeadline, humanDuration } from "@/lib/time";
@@ -9,6 +10,8 @@ import type { Task } from "@/lib/types";
 import { cn } from "@/lib/cn";
 import { useStore } from "@/lib/store";
 import { RingCheckbox } from "@/components/ui/transitions";
+import { CreateTaskModal } from "./CreateTaskModal";
+import { showToast } from "@/components/ui/Toast";
 
 function recurrenceLabel(t: Task) {
   switch (t.recurrence.kind) {
@@ -32,6 +35,9 @@ export function TaskCard({ task }: { task: Task }) {
   const project = PROJECTS[task.project];
   const rec = recurrenceLabel(task);
   const toggle = useStore((s) => s.toggleComplete);
+  const removeTask = useStore((s) => s.removeTask);
+  const restoreTask = useStore((s) => s.restoreTask);
+  const [editing, setEditing] = useState(false);
   const events = useStore((s) => s.events);
   const scheduledEvents = events
     .filter((event) => event.taskId === task.id && !event.cancelled)
@@ -42,7 +48,7 @@ export function TaskCard({ task }: { task: Task }) {
   );
   const firstScheduledEvent = scheduledEvents[0];
 
-  return (
+  return (<>
     <div
       ref={setNodeRef}
       {...attributes}
@@ -103,11 +109,35 @@ export function TaskCard({ task }: { task: Task }) {
       </div>
 
       <button
+        type="button"
+        aria-label={`Edit ${task.title}`}
+        title="Edit task"
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={() => setEditing(true)}
+        className="btn btn-ghost h-7 w-7 shrink-0 p-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+      >
+        <Pencil size={13} />
+      </button>
+      <button
+        type="button"
+        aria-label={`Delete ${task.title}`}
+        title="Delete task"
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={() => {
+          const snapshot = removeTask(task.id);
+          if (snapshot) showToast({ message: `Deleted “${task.title}”.`, actionLabel: "Undo", onAction: () => restoreTask(snapshot) });
+        }}
+        className="btn btn-ghost h-7 w-7 shrink-0 p-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+      >
+        <Trash2 size={13} />
+      </button>
+      <button
         onClick={() => toggle(task.id)}
         className="btn btn-ghost h-7 shrink-0 rounded-full px-2 text-[11px] sm:px-3"
       >
         <RingCheckbox completed={Boolean(task.completed)} size={15} />{task.completed ? "Reopen" : "Done"}
       </button>
     </div>
-  );
+    <CreateTaskModal open={editing} onOpenChange={setEditing} task={task} />
+  </>);
 }

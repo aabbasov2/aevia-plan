@@ -18,6 +18,8 @@ import { blockColor } from "@/lib/projects";
 import { humanDuration } from "@/lib/time";
 import { calendarEventHeight } from "@/lib/calendar-layout";
 import { ConflictReplanPanel } from "@/components/calendar/ConflictReplanPanel";
+import { useEscapeClose } from "@/components/ui/useEscapeClose";
+import { snapDropTarget } from "@/lib/calendar-dnd";
 
 type ActiveDragKind = "task" | "event" | null;
 
@@ -26,21 +28,16 @@ const snapToEventTopBorder: CollisionDetection = ({
   droppableContainers,
   droppableRects,
 }) => {
-  const horizontalCenter = collisionRect.left + collisionRect.width / 2;
-  let closest: { id: string | number; distance: number } | null = null;
-
-  for (const container of droppableContainers) {
-    if (container.disabled) continue;
-    const rect = droppableRects.get(container.id);
-    if (!rect || horizontalCenter < rect.left || horizontalCenter > rect.right) continue;
-
-    const distance = Math.abs(rect.top - collisionRect.top);
-    if (!closest || distance < closest.distance) {
-      closest = { id: container.id, distance };
-    }
-  }
-
-  return closest ? [{ id: closest.id }] : [];
+  const candidates = droppableContainers
+    .filter((container) => !container.disabled)
+    .flatMap((container) => {
+      const rect = droppableRects.get(container.id);
+      return rect ? [{ id: container.id, rect }] : [];
+    });
+  // No target when the drag ends outside the grid vertically: releasing
+  // over the header/sidebar cancels instead of teleporting to 00:00/23:55.
+  const id = snapDropTarget(collisionRect, candidates);
+  return id === null ? [] : [{ id }];
 };
 
 /**
@@ -53,6 +50,7 @@ export function DndProvider({ children }: { children: ReactNode }) {
   const [activeDuration, setActiveDuration] = useState<number>(60);
   const [activeKind, setActiveKind] = useState<ActiveDragKind>(null);
   const [conflictProposal, setConflictProposal] = useState<ConflictReplanProposal | null>(null);
+  useEscapeClose(Boolean(conflictProposal), () => setConflictProposal(null));
 
   const scheduleTask = useStore((s) => s.scheduleTask);
   const moveEvent = useStore((s) => s.moveEvent);
@@ -136,7 +134,7 @@ export function DndProvider({ children }: { children: ReactNode }) {
       {children}
       {conflictProposal && (
         <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[var(--overlay)] p-4" onClick={() => setConflictProposal(null)}>
-          <div className="card-raised w-full max-w-lg p-5 sm:p-6" onClick={(event) => event.stopPropagation()}>
+          <div role="dialog" aria-modal="true" aria-label="Resolve scheduling conflict" className="card-raised w-full max-w-lg p-5 sm:p-6" onClick={(event) => event.stopPropagation()}>
             <ConflictReplanPanel
               proposal={conflictProposal}
               onDismiss={() => setConflictProposal(null)}

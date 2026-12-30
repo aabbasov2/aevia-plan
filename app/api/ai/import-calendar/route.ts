@@ -1,25 +1,14 @@
 import { NextResponse } from "next/server";
 import { requireAiUser } from "@/lib/api-guard";
+import { normalizeImportEvents, resolveToday } from "@/lib/ai-parse";
 import { AI_VISION_WEIGHT, reserveAiCall } from "@/lib/ai-quota";
+import { bodyTooLarge } from "@/lib/ai-request";
 import { generateGroqContent } from "@/lib/groq";
 
 export const maxDuration = 60;
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
-const EVENT_KINDS = ["meeting", "task", "focus"] as const;
-const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
-
-type EventKind = (typeof EVENT_KINDS)[number];
-type ExtractedEvent = {
-  title: string;
-  date: string;
-  startTime: string;
-  durationMinutes: number;
-  kind: EventKind;
-  confidence: number;
-  needsReview: boolean;
-};
 
 const INSTRUCTIONS = [
   "Act as a careful OCR reader for a calendar screenshot. Return JSON only, with an events array. Accuracy matters more than returning many events.",
@@ -34,6 +23,9 @@ export async function POST(request: Request) {
   const guard = await requireAiUser(request);
   if (guard.response) return guard.response;
 
+  if (bodyTooLarge(request.headers, 8 * 1024 * 1024)) {
+    return NextResponse.json({ error: "The screenshot must be 5 MB or smaller." }, { status: 400 });
+  }
   let body: { image?: unknown; mimeType?: unknown; today?: unknown; timeZone?: unknown };
   try { body = await request.json(); } catch { return NextResponse.json({ error: "Send a valid image to import." }, { status: 400 }); }
   if (typeof body.image !== "string" || typeof body.mimeType !== "string" || !MIME_TYPES.has(body.mimeType)) {
@@ -53,7 +45,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Aevia AI is temporarily unavailable. Please try again later." }, { status: 503 });
   }
 
-  const today = typeof body.today === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.today) ? body.today : new Date().toISOString().slice(0, 10);
+  const today = resolveToday(body.today);
 
   // Vision counts 3 quota units (cost). Reserve after image validation so
   // rejected uploads never consume allowance; refund on provider failure.
@@ -118,8 +110,14 @@ export async function POST(request: Request) {
       console.warn("Calendar import returned invalid event data");
       return NextResponse.json({ error: "Aevia's calendar reader is temporarily unavailable. Please try again in a moment." }, { status: 503 });
     }
-    const events = normalizeEvents(candidate, today);
+    const events = normalizeImportEvents(candidate, today);
     console.info("Calendar import extraction", { eventCount: events.length });
+    if (!events.length) {
+      // Parseable-but-useless (events:[] or nothing resolvable): the
+      // user got no import, so the 3 vision units come back.
+      await reservation.refund();
+      return NextResponse.json({ error: "No timed events were readable. Try a sharper screenshot with the dates and times visible." }, { status: 422 });
+    }
     return NextResponse.json({ events });
   } catch (error) {
     await reservation.refund();
@@ -130,117 +128,13 @@ export async function POST(request: Request) {
   }
 }
 
-function parseModelJson(value: unknown): unknown {
-  if (typeof value !== "string") return null;
-  try { return JSON.parse(value); } catch { return null; }
-}
-
-function normalizeEvents(value: unknown, today: string): ExtractedEvent[] {
-  if (!isRecord(value) || !Array.isArray(value.events)) return [];
-  return value.events.slice(0, 100).flatMap((raw): ExtractedEvent[] => {
-    if (!isRecord(raw) || typeof raw.title !== "string" || !raw.title.trim()) return [];
-    const date = resolveDate(raw, today);
-    if (!date) return [];
-    const startTime = parseTime(raw.startTime);
-    const endTime = parseTime(raw.endTime);
-    let durationMinutes = 0;
-    if (startTime && endTime) {
-      const [startHour, startMinute] = startTime.split(":").map(Number);
-      const [endHour, endMinute] = endTime.split(":").map(Number);
-      durationMinutes = (endHour * 60 + endMinute) - (startHour * 60 + startMinute);
-      if (durationMinutes <= 0) durationMinutes += 24 * 60;
-      if (durationMinutes < 5 || durationMinutes > 1440) durationMinutes = 0;
-    }
-    const kind = inferKind(raw.title, raw.kind);
-    const confidenceValue = raw.confidence;
-    const hasConfidence = typeof confidenceValue === "number" && Number.isFinite(confidenceValue);
-    const confidence = hasConfidence
-      ? Math.max(0, Math.min(1, confidenceValue))
-      : 0;
-    return [{
-      title: raw.title.trim().replace(/\s+/g, " ").slice(0, 180),
-      date,
-      startTime,
-      durationMinutes,
-      kind,
-      confidence,
-      needsReview: raw.needsReview === true || !startTime || durationMinutes === 0 || !hasConfidence || confidence < 0.65 || durationMinutes >= 240,
-    }];
-  });
-}
-
-function resolveDate(value: Record<string, unknown>, today: string): string | null {
-  const explicitDate = typeof value.date === "string" && value.date.match(/^\d{4}-\d{2}-\d{2}$/) ? value.date : null;
-  if (explicitDate && isRealDate(explicitDate)) return explicitDate;
-
-  const day = typeof value.dayOfMonth === "number" ? value.dayOfMonth : extractDay(value.dayOfMonth ?? value.dateText);
-  const weekday = typeof value.weekday === "string" ? value.weekday.toLowerCase() : "";
-  const weekdayIndex = WEEKDAYS.indexOf(weekday);
-  const month = typeof value.month === "number" && value.month >= 1 && value.month <= 12 ? value.month : null;
-  const year = typeof value.year === "number" && value.year >= 1900 && value.year <= 2200 ? value.year : null;
-  const [todayYear, todayMonth, todayDay] = today.split("-").map(Number);
-  const todayTime = Date.UTC(todayYear, todayMonth - 1, todayDay);
-
-  if (day && day >= 1 && day <= 31) {
-    const years = year ? [year] : [todayYear - 1, todayYear, todayYear + 1];
-    const months = month ? [month] : Array.from({ length: 12 }, (_, index) => index + 1);
-    const matches: Array<{ date: string; distance: number; future: boolean }> = [];
-    for (const candidateYear of years) for (const candidateMonth of months) {
-      const date = `${candidateYear}-${String(candidateMonth).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-      if (!isRealDate(date)) continue;
-      const dateTime = Date.UTC(candidateYear, candidateMonth - 1, day);
-      if (weekdayIndex >= 0 && new Date(dateTime).getUTCDay() !== weekdayIndex) continue;
-      matches.push({ date, distance: Math.abs(dateTime - todayTime), future: dateTime >= todayTime });
-    }
-    matches.sort((left, right) => Number(right.future) - Number(left.future) || left.distance - right.distance);
-    if (matches[0]) return matches[0].date;
-  }
-
-  if (weekdayIndex >= 0) {
-    for (let offset = 0; offset <= 7; offset += 1) {
-      const dateTime = todayTime + offset * 24 * 60 * 60 * 1000;
-      if (new Date(dateTime).getUTCDay() === weekdayIndex) return new Date(dateTime).toISOString().slice(0, 10);
-    }
-  }
-  return null;
-}
-
-function extractDay(value: unknown): number | null {
-  if (typeof value === "number" && Number.isInteger(value)) return value;
-  if (typeof value !== "string") return null;
-  const match = value.match(/\b([1-9]|[12]\d|3[01])\b/);
-  return match ? Number(match[1]) : null;
-}
-
-function parseTime(value: unknown): string {
-  if (typeof value !== "string") return "";
-  const cleaned = value.trim().toLowerCase().replace(/\./g, "");
-  const match = cleaned.match(/\b(\d{1,2})(?::([0-5]\d))?\s*(am|pm)?\b/);
-  if (!match) return "";
-  let hour = Number(match[1]);
-  const minute = Number(match[2] ?? "0");
-  if (hour > 23 || (match[3] && (hour < 1 || hour > 12))) return "";
-  if (match[3] === "pm" && hour < 12) hour += 12;
-  if (match[3] === "am" && hour === 12) hour = 0;
-  return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
-}
-
-function inferKind(title: string, supplied: unknown): EventKind {
-  if (typeof supplied === "string" && EVENT_KINDS.includes(supplied as EventKind)) return supplied as EventKind;
-  const normalized = title.toLowerCase();
-  if (/\bfocus\b|\bbreak\b/.test(normalized)) return "focus";
-  if (/\btask\b|\bwork on\b|\bwrap up\b/.test(normalized)) return "task";
-  return "meeting";
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isRealDate(value: string): boolean {
-  const [year, month, day] = value.split("-").map(Number);
-  const date = new Date(Date.UTC(year, month - 1, day));
-  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+function parseModelJson(value: unknown): unknown {
+  if (typeof value !== "string") return null;
+  try { return JSON.parse(value); } catch { return null; }
 }
 
 function matchesDeclaredImageType(base64: string, mimeType: string): boolean {

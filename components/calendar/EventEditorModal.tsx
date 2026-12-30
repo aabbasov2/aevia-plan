@@ -7,6 +7,8 @@ import { projectList } from "@/lib/projects";
 import { useStore } from "@/lib/store";
 import type { CalendarEvent, ProjectKey } from "@/lib/types";
 import { weekStart } from "@/lib/time";
+import { useEscapeClose } from "@/components/ui/useEscapeClose";
+import { Field } from "@/components/ui/Chip";
 
 const EVENT_TYPES: Array<{ label: string; value: CalendarEvent["kind"] }> = [
   { label: "Meeting", value: "meeting" },
@@ -53,14 +55,7 @@ export function EventEditorModal({
     setMessage(null);
   }, [event, task]);
 
-  useEffect(() => {
-    if (!eventId) return;
-    const onKeyDown = (keyboardEvent: KeyboardEvent) => {
-      if (keyboardEvent.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [eventId, onClose]);
+  useEscapeClose(Boolean(eventId && event), onClose);
 
   const origin = useMemo(
     () => event?.origin ?? (event?.kind === "task" ? "aevia" : "user"),
@@ -142,6 +137,7 @@ export function EventEditorModal({
       onClick={onClose}
     >
       <div
+        role="dialog" aria-modal="true" aria-label="Edit calendar event"
         className="card-raised max-h-[calc(100vh-2rem)] w-full max-w-lg overflow-y-auto p-5 fade-in sm:p-6"
         onClick={(clickEvent) => clickEvent.stopPropagation()}
       >
@@ -241,6 +237,3 @@ function colorForProject(project: ProjectKey) {
   return { personal: 1, university: 2, travel: 3, work: 4, aevia: 5 }[project];
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return <label className="block"><div className="mb-1.5 wordmark text-[10px] text-fg-muted">{label}</div>{children}</label>;
-}

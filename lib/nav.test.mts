@@ -21,5 +21,5 @@ test("plan merges tasks and calendar with segmented control",()=>{
  const plan=read("app/plan/page.tsx");
  assert.match(plan,/role="tablist"/);
  assert.match(plan,/view === "calendar" \? <CalendarPage \/> : <TasksPage \/>/);
- assert.match(read("components/shell/AppShell.tsx"),/"\/plan"/);
+ assert.match(read("components/shell/app-shell-routes.ts"),/"\/plan"/);
 });

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { checkSharedRateLimit } from "@/lib/shared-rate-limit";
 import { resolvePlanId, type PlanId } from "@/lib/billing";
+import { storedStudentEmailStillQualifies } from "@/lib/student-verification";
 import { createClient } from "@/lib/supabase/server";
 
 type GuardResult =
@@ -87,15 +88,22 @@ async function resolveUserPlan(
   userId: string,
 ): Promise<PlanId> {
   try {
-    const [billing, student] = await Promise.all([
-      supabase
-        .from("billing_customers")
-        .select("plan,status,current_period_end")
-        .eq("user_id", userId)
-        .maybeSingle(),
+    const billingWithMode = await supabase
+      .from("billing_customers")
+      .select("plan,status,current_period_start,current_period_end,last_paid_at,billing_mode")
+      .eq("user_id", userId)
+      .maybeSingle();
+    const billing = billingWithMode.error
+      ? await supabase
+          .from("billing_customers")
+          .select("plan,status,current_period_start,current_period_end,last_paid_at")
+          .eq("user_id", userId)
+          .maybeSingle()
+      : billingWithMode;
+    const [student] = await Promise.all([
       supabase
         .from("student_verifications")
-        .select("status,expires_at,free_semester_ends_at")
+        .select("status,expires_at,free_semester_ends_at,university_email")
         .eq("user_id", userId)
         .maybeSingle(),
     ]);
@@ -105,10 +113,24 @@ async function resolveUserPlan(
     return resolvePlanId({
       billingPlan: billing.data?.plan,
       billingStatus: billing.data?.status,
+      currentPeriodStart: billing.data?.current_period_start,
       currentPeriodEnd: billing.data?.current_period_end,
+      lastPaidAt: billing.data?.last_paid_at,
       studentVerified: student.data?.status === "verified",
       studentExpiresAt: student.data?.expires_at,
       studentFreeUntil: student.data?.free_semester_ends_at,
+      billingMode: (billing.data as { billing_mode?: string | null } | null)?.billing_mode,
+      // H3: unset/garbage BILLING_TEST_MODE => null => explicit-mode
+      // billing rows are quarantined in resolvePlanId (fail closed),
+      // never trusted because the mode is unknown.
+      expectedBillingMode:
+        process.env.BILLING_TEST_MODE === "true" ? "test"
+        : process.env.BILLING_TEST_MODE === "false" ? "live" : null,
+      // H2: re-validate the stored domain against today's gate; a
+      // legacy verified fake domain grants no Student cap.
+      studentDomainValid: storedStudentEmailStillQualifies(
+        student.data?.university_email,
+      ),
     });
   } catch {
     return "free";

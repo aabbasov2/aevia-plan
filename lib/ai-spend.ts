@@ -16,6 +16,11 @@ import { counterStore, type CounterStore } from "./shared-rate-limit.ts";
 // - AI_COST_ESTIMATE_MULTIPLIER: scale estimates if provider prices move.
 // - AI_EST_COST_MICRO_EUR_PER_CALL: flat estimate when the provider returns
 //   no usage object (default 3000 = €0.003, deliberately conservative).
+// - AI_ANON_DAILY_SPEND_CEILING_EUR / AI_ANON_MONTHLY_SPEND_CEILING_EUR:
+//   sub-ceilings for anonymous AI (signup estimate), defaults €2/day and
+//   €10/month, INSIDE the global ceiling. Rotating IPs can exhaust the
+//   anon slice but can never burn the whole €50 signed-in users need.
+//   Set 0 to disable anonymous AI spend entirely.
 
 const MICRO_PER_EUR = 1_000_000;
 const DEFAULT_MONTHLY_CEILING_EUR = 50;
@@ -48,6 +53,26 @@ export function dailyCeilingEur() {
   return monthlyCeilingEur() / 10;
 }
 
+export type AiSpendScope = "account" | "anon";
+
+export function anonDailyCeilingEur() {
+  const raw = process.env.AI_ANON_DAILY_SPEND_CEILING_EUR;
+  if (raw !== undefined && raw !== "") {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= 0) return parsed; // 0 = no anon AI
+  }
+  return 2;
+}
+
+export function anonMonthlyCeilingEur() {
+  const raw = process.env.AI_ANON_MONTHLY_SPEND_CEILING_EUR;
+  if (raw !== undefined && raw !== "") {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= 0) return parsed;
+  }
+  return 10;
+}
+
 export function estimateCostMicroEur(
   model: string,
   inputTokens: number,
@@ -69,6 +94,12 @@ function monthKey(now: Date) {
 }
 function dayKey(now: Date) {
   return `aevia:ai:spend:day:${now.toISOString().slice(0, 10)}`;
+}
+function anonMonthKey(now: Date) {
+  return `aevia:ai:spend:anon:month:${now.toISOString().slice(0, 7)}`;
+}
+function anonDayKey(now: Date) {
+  return `aevia:ai:spend:anon:day:${now.toISOString().slice(0, 10)}`;
 }
 function nextMonthStart(now: Date) {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
@@ -173,15 +204,38 @@ export function spendReserveMicroEur(weight = 1) {
  * recordAiSpend later adjusts by (actual - reserved); if recording fails,
  * the reservation stays counted (fail-closed, never undercounts).
  */
-export async function reserveAiSpend(input: { weight?: number; now?: Date; store?: CounterStore }) {
+export async function reserveAiSpend(input: { weight?: number; now?: Date; store?: CounterStore; scope?: AiSpendScope }) {
   const now = input.now ?? new Date();
   const store = input.store ?? counterStore();
   const reserveMicro = spendReserveMicroEur(input.weight);
   const ceilingEur = monthlyCeilingEur();
   const dailyEur = dailyCeilingEur();
+  const anon = input.scope === "anon";
+  const rollbackAnon = async () => {
+    if (!anon) return;
+    await store.decrement(anonMonthKey(now), reserveMicro);
+    await store.decrement(anonDayKey(now), reserveMicro);
+  };
+  if (anon) {
+    // Sub-ceiling first: denied anon traffic never touches the global
+    // counters signed-in users depend on.
+    const anonMonthTotal = await store.increment(anonMonthKey(now), reserveMicro, 40 * 24 * 3600);
+    if (anonMonthTotal > anonMonthlyCeilingEur() * MICRO_PER_EUR) {
+      await store.decrement(anonMonthKey(now), reserveMicro);
+      const resetAt = nextMonthStart(now);
+      return { allowed: false as const, scope: "anon_month" as const, resetAt: resetAt.toISOString(), retryAfterSeconds: Math.max(1, Math.ceil((resetAt.getTime() - now.getTime()) / 1000)) };
+    }
+    const anonDayTotal = await store.increment(anonDayKey(now), reserveMicro, 2 * 24 * 3600);
+    if (anonDayTotal > anonDailyCeilingEur() * MICRO_PER_EUR) {
+      await rollbackAnon();
+      const resetAt = nextDayStart(now);
+      return { allowed: false as const, scope: "anon_day" as const, resetAt: resetAt.toISOString(), retryAfterSeconds: Math.max(1, Math.ceil((resetAt.getTime() - now.getTime()) / 1000)) };
+    }
+  }
   const monthTotal = await store.increment(monthKey(now), reserveMicro, 40 * 24 * 3600);
   if (monthTotal > ceilingEur * MICRO_PER_EUR) {
     await store.decrement(monthKey(now), reserveMicro);
+    await rollbackAnon();
     const resetAt = nextMonthStart(now);
     return { allowed: false as const, scope: "month" as const, resetAt: resetAt.toISOString(), retryAfterSeconds: Math.max(1, Math.ceil((resetAt.getTime() - now.getTime()) / 1000)) };
   }
@@ -190,6 +244,7 @@ export async function reserveAiSpend(input: { weight?: number; now?: Date; store
     if (dayTotal > dailyEur * MICRO_PER_EUR) {
       await store.decrement(dayKey(now), reserveMicro);
       await store.decrement(monthKey(now), reserveMicro);
+      await rollbackAnon();
       const resetAt = nextDayStart(now);
       return { allowed: false as const, scope: "day" as const, resetAt: resetAt.toISOString(), retryAfterSeconds: Math.max(1, Math.ceil((resetAt.getTime() - now.getTime()) / 1000)) };
     }
@@ -197,11 +252,15 @@ export async function reserveAiSpend(input: { weight?: number; now?: Date; store
   return { allowed: true as const, reserveMicro };
 }
 
-export async function releaseAiSpendReserve(reserveMicro: number, options: { now?: Date; store?: CounterStore } = {}) {
+export async function releaseAiSpendReserve(reserveMicro: number, options: { now?: Date; store?: CounterStore; scope?: AiSpendScope } = {}) {
   const now = options.now ?? new Date();
   const store = options.store ?? counterStore();
   await store.decrement(monthKey(now), reserveMicro);
   await store.decrement(dayKey(now), reserveMicro);
+  if (options.scope === "anon") {
+    await store.decrement(anonMonthKey(now), reserveMicro);
+    await store.decrement(anonDayKey(now), reserveMicro);
+  }
 }
 
 export async function recordAiSpend(input: {
@@ -214,6 +273,8 @@ export async function recordAiSpend(input: {
   alert?: (alert: SpendAlert) => Promise<void> | void;
   /** Reservation already counted by reserveAiSpend; only the delta is added. */
   reservedMicroEur?: number;
+  /** "anon" also settles the delta against the anon sub-ceiling counters. */
+  scope?: AiSpendScope;
 }) {
   const now = input.now ?? new Date();
   const store = input.store ?? counterStore();
@@ -233,9 +294,22 @@ export async function recordAiSpend(input: {
     }
     if (deltaMicro >= 0) await store.increment(dayKey(now), deltaMicro, 2 * 24 * 3600);
     else await store.decrement(dayKey(now), -deltaMicro);
+    if (input.scope === "anon") {
+      if (deltaMicro >= 0) {
+        await store.increment(anonMonthKey(now), deltaMicro, 40 * 24 * 3600);
+        await store.increment(anonDayKey(now), deltaMicro, 2 * 24 * 3600);
+      } else {
+        await store.decrement(anonMonthKey(now), -deltaMicro);
+        await store.decrement(anonDayKey(now), -deltaMicro);
+      }
+    }
     const ceilingEur = monthlyCeilingEur();
     const monthSpentEur = monthTotalMicro / MICRO_PER_EUR;
-    const previousEur = (monthTotalMicro - deltaMicro) / MICRO_PER_EUR;
+    // Spend before this call = total after minus this call's actual cost.
+    // (monthTotal - delta would add the reservation back in, inflating
+    // "previous" above the alert line so 50/80/100% alerts never fired
+    // on reserved text calls — overnight QA 30 Dec 2026.)
+    const previousEur = (monthTotalMicro - costMicroEur) / MICRO_PER_EUR;
     console.info(
       "[ai-spend]",
       JSON.stringify({

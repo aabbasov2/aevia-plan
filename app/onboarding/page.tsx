@@ -2,24 +2,44 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useStore } from "@/lib/store";
-import { parseIcsCalendar } from "@/lib/ics-import";
+import { parseIcsCalendarDetailed, partitionAlreadyImported } from "@/lib/ics-import";
 import { AeviaWordmark } from "@/components/brand/AeviaWordmark";
-import { clearIntent, parseIntent, readIntent } from "@/lib/intent";
+import { claimIntentForUser, clearIntent, parseIntent } from "@/lib/intent";
 import { buildFirstPlanAlternatives, type FirstPlanStrategy } from "@/lib/planner";
 import { createClient } from "@/lib/supabase/client";
 import { track } from "@/lib/analytics";
 import { outcomeMessage, showToast } from "@/components/ui/Toast";
 import type { PlannerPreferences, Task } from "@/lib/types";
 import { IntentDeck, WEEK_INTENTS, type WeekIntent } from "@/components/onboarding/IntentDeck";
+import {
+  LEGACY_DRAFT_KEY, applyFingerprint, applyMarkerKey, draftKey,
+  mergeRestore, parseApplyMarker, parseDraft, parseDraftValue,
+} from "@/lib/onboarding-draft";
+import { ONBOARDING_COMPLETED_KEY, hasCompletedOnboarding } from "@/lib/onboarding-gate";
+import { aiFetch } from "@/lib/ai-busy";
 
 type Plan = "free" | "student" | "plus";
+// Plan choice must go somewhere real (overnight QA P0 #6: paywall theatre).
+// Selecting Plus/Student here grants nothing and charges nothing — it routes
+// to Membership, where checkout / university-email verification actually
+// happen, with the chosen intent preserved in the URL and in selectedPlan.
+// Free goes straight to Today. There is no Plus trial (Aziz, 30 Dec 2026).
+const PLAN_NEXT: Record<Plan, { href: string; label: string; note: string }> = {
+  free: { href: "/today", label: "Continue free",
+    note: "You start on Free with 15 AI actions/month. You can upgrade anytime in Membership — Plus has no trial and is paid from day one." },
+  student: { href: "/membership?plan=student#uni-email", label: "Continue to Membership — verify student status",
+    note: "Nothing is charged here and no student entitlement starts yet: you stay on Free until you verify your university email in Membership. After verification your first student month is free, then €24/semester, never auto-charged." },
+  plus: { href: "/membership?plan=plus", label: "Continue to Membership — upgrade to Plus",
+    note: "Nothing is charged here and Plus does not start yet: you stay on Free until you complete checkout in Membership. Plus is €9/month or €84/year, paid from day one — there is no Plus trial." },
+};
 const plans: { id: Plan; name: string; price: string; note: string }[] = [
   { id: "free", name: "Free", price: "€0", note: "Core planning, 15 AI actions/month." },
-  { id: "student", name: "Student", price: "First semester free", note: "Then €24/semester, never auto-charged. 150 AI actions/month. University email yearly." },
+  { id: "student", name: "Student", price: "First month free", note: "Then €24/semester, never auto-charged. 150 AI actions/month. University email yearly." },
   { id: "plus", name: "Plus", price: "€9/month or €84/year", note: "Yearly is €7/month billed yearly (save €24). 300 fair-use AI actions/month." },
 ];
-const DRAFT_KEY = "aevia-onboarding-draft";
-const DRAFT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+// Draft persistence lives in lib/onboarding-draft.ts: user-bound key,
+// save gated on restore finishing (the old save-on-mount wiped the draft
+// before the async restore read it), merge that never overwrites edits.
 
 export default function OnboardingPage() {
   const router = useRouter();
@@ -58,54 +78,127 @@ export default function OnboardingPage() {
   const [msg, setMsg] = useState("");
   const [placed, setPlaced] = useState("");
   const appliedRef = useRef(false);
+  const [userId, setUserId] = useState<string | null>(null);
+  const [hydrated, setHydrated] = useState(false);
+  // Latest form values + untouched initials, so async restore can merge
+  // without overwriting anything typed while it was in flight.
+  const formRef = useRef({ step, task, hours, deadline, deadlineTime, strategy, start, end, plan, lunchEnabled, sleepStart, sleepEnd, weekIntent, sessionMinutes });
+  formRef.current = { step, task, hours, deadline, deadlineTime, strategy, start, end, plan, lunchEnabled, sleepStart, sleepEnd, weekIntent, sessionMinutes };
+  const initialRef = useRef(formRef.current);
   const tz = useMemo(() => Intl.DateTimeFormat().resolvedOptions().timeZone, []);
   const mins = (v: string) => { const [a, b] = v.split(":").map(Number); return a * 60 + b; };
   const windowValid = mins(end) > mins(start);
 
   useEffect(() => {
     // Founder welcome: fire on first onboarding arrival (account creation /
-    // first sign-in), not only the final trial click. Once-only server-side.
+    // first sign-in), not only the final plan-choice click. Once-only server-side.
     void fetch("/api/welcome", { method: "POST", keepalive: true }).catch(() => {});
     let cancelled = false;
     (async () => {
-      // Intent: sessionStorage first, then email-signup metadata (cross-device).
-      let intent = readIntent();
-      if (!intent) {
-        try {
-          const { data } = await createClient().auth.getUser();
-          intent = parseIntent(data.user?.user_metadata?.first_intent);
-        } catch { /* offline / not configured */ }
-      }
+      // Legacy unscoped draft: owner unprovable on a shared device, so it
+      // is deleted unread rather than leaked into this account.
+      try { localStorage.removeItem(LEGACY_DRAFT_KEY); } catch { /* ignore */ }
+      let uid: string | null = null;
+      let metadata: Record<string, unknown> | undefined;
+      try {
+        const { data } = await createClient().auth.getUser();
+        uid = data.user?.id ?? null;
+        metadata = data.user?.user_metadata;
+      } catch { /* offline / not configured */ }
       if (cancelled) return;
+      // Already onboarded (e.g. signed-in /signup bounced here, or a
+      // second tab finished): never re-run onboarding / re-Apply.
+      if (hasCompletedOnboarding(metadata)) { router.replace("/today"); return; }
+      setUserId(uid);
+      // Intent: sessionStorage first (claimed for this account; another
+      // account's bound intent is deleted unread, QA P1 #3), then
+      // email-signup metadata (cross-device, already account-owned).
+      let intent = claimIntentForUser(uid);
+      if (!intent) intent = parseIntent(metadata?.first_intent);
+      // This account's draft only — never another account's. Local copy
+      // vs cross-device copy (user_metadata.onboarding_draft, written
+      // debounced below): newest wins, so resuming on another device
+      // restores the edits, not the defaults.
+      let draft = null;
+      if (uid) {
+        try {
+          draft = parseDraft(localStorage.getItem(draftKey(uid)));
+          if (!draft) localStorage.removeItem(draftKey(uid));
+        } catch { /* ignore */ }
+      }
+      const serverDraft = parseDraftValue(metadata?.onboarding_draft);
+      if (serverDraft && (!draft || serverDraft.savedAt > draft.savedAt)) draft = serverDraft;
+      const restore: Record<string, unknown> = draft ? { ...draft } : {};
+      delete restore.savedAt;
       if (intent) {
-        setTask(intent.title);
-        if (intent.durationMinutes) setHours(Math.max(0.25, Math.round(intent.durationMinutes / 15) / 4));
-        if (intent.sessionMinutes) setSessionMinutes(intent.sessionMinutes);
-        if (intent.rationale) setEstimateNote(`${intent.estimateSource === "ai" ? "AI estimate" : "Estimate"}${typeof intent.confidence === "number" ? ` · confidence ${Math.round(intent.confidence * 100)}%` : ""} — ${intent.rationale} Edit hours/deadline if it is wrong.`);
-        if (intent.deadline) { const d = new Date(intent.deadline); if (!Number.isNaN(d.getTime())) { setDeadline(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`); setDeadlineTime(`${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`); } }
+        // Fresh signup intent wins over the draft for task/hours/deadline
+        // (an edited estimate must not revert), draft keeps the rest.
+        restore.task = intent.title;
+        if (intent.durationMinutes) restore.hours = Math.max(0.25, Math.round(intent.durationMinutes / 15) / 4);
+        if (intent.sessionMinutes) restore.sessionMinutes = intent.sessionMinutes;
+        if (intent.deadline) {
+          const d = new Date(intent.deadline);
+          if (!Number.isNaN(d.getTime())) {
+            restore.deadline = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+            restore.deadlineTime = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+          }
+        }
+        if (intent.rationale) setEstimateNote(`${intent.estimateSource === "ai" ? "AI estimate" : "Estimate"}${typeof intent.confidence === "number" ? ` \u00b7 confidence ${Math.round(intent.confidence * 100)}%` : ""} \u2014 ${intent.rationale} Edit hours/deadline if it is wrong.`);
         track("intent_carried", { source: intent.source, has_deadline: Boolean(intent.deadline) });
       }
-      try {
-        const r = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null");
-        if (r && Date.now() - (r.savedAt ?? 0) <= DRAFT_TTL_MS) {
-          setStep(r.step || 0);
-          // Fresh signup intent wins over a stale onboarding draft from a
-          // previous account/session (edited 4h + deadline must not revert).
-          if (!intent) { setHours(r.hours || 5); setDeadline(r.deadline || ""); setDeadlineTime(r.deadlineTime || "17:00"); }
-          if (["balanced","light","deadline"].includes(r.strategy)) setStrategy(r.strategy);
-          setStart(r.start || "09:00"); setEnd(r.end || "20:00"); setPlan(r.plan || "student");
-          if (r.task && !intent) setTask(r.task);
-          if (typeof r.lunchEnabled === "boolean") setLunchEnabled(r.lunchEnabled);
-          setSleepStart(r.sleepStart || ""); setSleepEnd(r.sleepEnd || "");
-          if (WEEK_INTENTS.some((i) => i.id === r.weekIntent)) setWeekIntent(r.weekIntent);
-        } else if (r) localStorage.removeItem(DRAFT_KEY);
-      } catch { /* ignore */ }
+      // Merge, never overwrite: anything typed while restore was in
+      // flight stays; only untouched fields take draft/intent values.
+      const merged = mergeRestore(formRef.current, initialRef.current, restore);
+      setStep(merged.step); setTask(merged.task); setHours(merged.hours);
+      setDeadline(merged.deadline); setDeadlineTime(merged.deadlineTime);
+      setStrategy(merged.strategy as FirstPlanStrategy);
+      setStart(merged.start); setEnd(merged.end); setPlan(merged.plan as Plan);
+      setLunchEnabled(merged.lunchEnabled); setSleepStart(merged.sleepStart);
+      setSleepEnd(merged.sleepEnd); setWeekIntent(merged.weekIntent as WeekIntent);
+      setSessionMinutes(merged.sessionMinutes);
+      // Saving is gated on this flag: before restore finished, the save
+      // effect must not write defaults over the stored draft.
+      setHydrated(true);
     })();
     return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  const serverDraftTimer = useRef<number | undefined>(undefined);
+  const finishedRef = useRef(false);
   useEffect(() => {
-    try { localStorage.setItem(DRAFT_KEY, JSON.stringify({ step, task, hours, deadline, deadlineTime, strategy, start, end, plan, lunchEnabled, sleepStart, sleepEnd, weekIntent, savedAt: Date.now() })); } catch { /* ignore */ }
-  }, [step, task, hours, deadline, deadlineTime, strategy, start, end, plan, lunchEnabled, sleepStart, sleepEnd, weekIntent]);
+    if (!hydrated || !userId || finishedRef.current) return;
+    const ownerId = userId;
+    const draft = { step, task, hours, deadline, deadlineTime, strategy, start, end, plan, lunchEnabled, sleepStart, sleepEnd, weekIntent, sessionMinutes, savedAt: Date.now() };
+    try { localStorage.setItem(draftKey(ownerId), JSON.stringify(draft)); } catch { /* ignore */ }
+    // Cross-device copy, debounced so typing does not spam auth updates.
+    // Owner recheck before writing (QA P1 #3): an account switch inside
+    // the debounce window must not write this draft into the new
+    // account's user_metadata.
+    window.clearTimeout(serverDraftTimer.current);
+    serverDraftTimer.current = window.setTimeout(() => {
+      void (async () => {
+        if (finishedRef.current) return;
+        try {
+          const { data } = await createClient().auth.getSession();
+          if (data.session?.user.id !== ownerId) return;
+          await createClient().auth.updateUser({ data: { onboarding_draft: draft } });
+        } catch { /* draft retries on next edit */ }
+      })();
+    }, 1500);
+  }, [hydrated, userId, step, task, hours, deadline, deadlineTime, strategy, start, end, plan, lunchEnabled, sleepStart, sleepEnd, weekIntent, sessionMinutes]);
+  // Clear the pending server-draft write on unmount and on any auth
+  // change (sign-out / account switch in another tab).
+  useEffect(() => {
+    const { data: listener } = createClient().auth.onAuthStateChange((event, session) => {
+      if (event === "SIGNED_OUT" || (session && userId && session.user.id !== userId)) {
+        window.clearTimeout(serverDraftTimer.current);
+      }
+    });
+    return () => {
+      window.clearTimeout(serverDraftTimer.current);
+      listener.subscription.unsubscribe();
+    };
+  }, [userId]);
 
   async function clearCarriedIntent() {
     clearIntent();
@@ -114,11 +207,10 @@ export default function OnboardingPage() {
   async function importIcs(file: File) {
     try {
       const text = await file.text(); const now = new Date(); const endD = new Date(now); endD.setDate(endD.getDate() + 180);
-      const items = parseIcsCalendar(text, now.toISOString().slice(0, 10), endD.toISOString().slice(0, 10));
-      const seen = new Set(events.map((e) => `${e.title}|${e.start}`));
-      const fresh = items.filter((i) => !seen.has(`${i.title}|${new Date(`${i.date}T${i.startTime}:00`).toISOString()}`));
-      addEvents(fresh.map((i) => ({ title: i.title, start: new Date(`${i.date}T${i.startTime}:00`).toISOString(), durationMinutes: i.durationMinutes, kind: "meeting" as const, origin: "user" as const, allDay: i.allDay })));
-      setMsg(`Imported ${fresh.length} fixed events (${items.length - fresh.length} duplicates skipped). Review/edit them in Calendar.`);
+      const parsed = parseIcsCalendarDetailed(text, now.toISOString().slice(0, 10), endD.toISOString().slice(0, 10));
+      const { fresh, alreadyImported } = partitionAlreadyImported(parsed.items, events);
+      addEvents(fresh.map((i) => ({ title: i.title, start: new Date(`${i.date}T${i.startTime}:00`).toISOString(), durationMinutes: i.durationMinutes, kind: "meeting" as const, origin: "user" as const, allDay: i.allDay, allDayDate: i.allDay ? i.allDayDate ?? i.date : undefined, icsUid: i.icsUid, availability: i.availability })));
+      setMsg(`Imported ${fresh.length} fixed events (${alreadyImported.length} duplicates skipped${parsed.skipped.length ? `, ${parsed.skipped.length} unreadable` : ""}${parsed.truncated ? ", import capped at 500 events" : ""}). Review/edit them in Calendar.`);
     } catch (e) { setMsg(e instanceof Error ? e.message : "Import failed."); }
   }
   function candidatePrefs(capacitySet: boolean): PlannerPreferences {
@@ -147,7 +239,7 @@ export default function OnboardingPage() {
   async function estimateTask() {
     if (!task.trim() || estimating) return; setEstimating(true);
     try {
-      const r = await fetch("/api/ai/estimate-task", { method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": `estimate-${Date.now()}` }, body: JSON.stringify({ text: task.trim(), timeZone: tz }) });
+      const r = await aiFetch("/api/ai/estimate-task", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: task.trim(), timeZone: tz }) });
       const d = await r.json();
       if (d && typeof d.durationMinutes === "number") {
         setHours(Math.max(0.25, Math.round(d.durationMinutes / 15) / 4));
@@ -159,8 +251,26 @@ export default function OnboardingPage() {
     setEstimating(false);
   }
   function applyPlan(skippedCapacity: boolean) {
-    if (appliedRef.current) return; // double-Apply guard
+    if (appliedRef.current) return; // double-Apply guard (this tab)
     if (!windowValid) { setMsg("Your day window must end after it starts."); return; }
+    // Cross-tab guard: appliedRef cannot see another tab. A synchronous
+    // localStorage marker (this user + same first task) is checked and
+    // set before creating anything, so two tabs cannot both Apply and
+    // double-book the same first plan.
+    if (userId) {
+      const fingerprint = applyFingerprint(task.trim() || "My first task",
+        Math.max(15, Math.round(hours * 60)),
+        deadline ? new Date(`${deadline}T${deadlineTime || "17:00"}:00`).toISOString() : undefined);
+      try {
+        if (parseApplyMarker(localStorage.getItem(applyMarkerKey(userId)), fingerprint)) {
+          appliedRef.current = true;
+          setPlaced("This first plan was already applied (another tab). Choose how you want to start — nothing was duplicated.");
+          setStep(2);
+          return;
+        }
+        localStorage.setItem(applyMarkerKey(userId), JSON.stringify({ fingerprint, at: Date.now() }));
+      } catch { /* storage unavailable: per-tab guard still applies */ }
+    }
     appliedRef.current = true;
     const capacity = candidatePrefs(!skippedCapacity);
     updatePrefs(capacity);
@@ -194,14 +304,70 @@ export default function OnboardingPage() {
     setStep(2);
   }
   function dismiss() {
-    // Never skip trial/paywall silently: "Not now" still shows plan choice.
+    // Never skip plan choice silently: "Not now" still shows it. No Plus trial exists.
     setPlaced("No plan applied yet — choose how you want to start. You can build your first plan anytime from Today.");
     setStep(2);
+  }
+  // Finish onboarding and route by the chosen plan. complete(plan) only
+  // records the intent (selectedPlan); entitlement comes solely from
+  // Membership checkout/verification, never from this screen.
+  async function finish(destination: string) {
+    // Stop the debounced draft write first: finishing inside the window
+    // must not resurrect the draft after finish clears it (QA P1 #3).
+    finishedRef.current = true;
+    window.clearTimeout(serverDraftTimer.current);
+    complete(plan);
+    void fetch("/api/welcome", { method: "POST", keepalive: true }).catch(() => {});
+    // Durable, cross-device completion stamp: every auth entry path
+    // (Google return, sign-in, terms gate) checks it and routes here
+    // exactly once. Awaited so the next navigation cannot bounce back.
+    // updateUser reports failure via {error}, it does not throw — the
+    // result is checked explicitly (QA P1 #3): on persistent failure the
+    // local draft is KEPT (not cleared) and the user is told, so the
+    // next sign-in resumes onboarding with the draft intact instead of
+    // bouncing back to an empty form; routing still proceeds fail-soft
+    // rather than trapping the user here.
+    let stampFailed = false;
+    let clearDrafts = !userId;
+    try {
+      const supabase = createClient();
+      const { data: sessionData } = await supabase.auth.getSession();
+      // Only stamp the account that onboarded; a mid-finish account
+      // switch must not mark the new account as onboarded.
+      if (!userId || sessionData.session?.user.id === userId) {
+        clearDrafts = true;
+        const stamp = () => supabase.auth.updateUser({
+          data: { [ONBOARDING_COMPLETED_KEY]: new Date().toISOString(), onboarding_draft: null },
+        });
+        let result = await stamp();
+        if (result.error) result = await stamp();
+        stampFailed = Boolean(result.error);
+        if (stampFailed) clearDrafts = false;
+        if (!stampFailed) {
+          // Refresh so middleware claims carry the completion stamp and
+          // do not bounce /today straight back to /onboarding.
+          await supabase.auth.refreshSession().catch(() => undefined);
+        }
+      }
+    } catch { stampFailed = true; clearDrafts = false; }
+    if (stampFailed) {
+      showToast({ message: "Onboarding finished, but saving your completion failed — you'll be asked once more at next sign-in, with your answers kept." });
+    }
+    if (clearDrafts) {
+      // Only clear the drafts once the durable stamp (which also nulls
+      // the server draft) has landed.
+      try {
+        if (userId) localStorage.removeItem(draftKey(userId));
+        localStorage.removeItem(LEGACY_DRAFT_KEY);
+      } catch { /* ignore */ }
+    }
+    clearIntent();
+    router.replace(destination);
   }
 
   return <main className="relative mx-auto min-h-screen max-w-6xl overflow-x-clip px-5 py-10 text-fg">
     <AeviaWordmark size="md" />
-    <ol className="mt-8 flex flex-wrap gap-2 text-[12px] text-fg-muted">{["Your week", "First plan", "Choose plan", "Today"].map((x, i) => <li key={x} className={i === step ? "rounded-full bg-[var(--gold-soft)] px-3 py-1 text-gold" : "px-3 py-1"}>{i + 1}. {x}</li>)}</ol>
+    <ol className="mt-8 flex flex-wrap gap-2 text-[12px] text-fg-muted">{["Your week", "First plan", "Choose plan", "Start"].map((x, i) => <li key={x} className={i === step ? "rounded-full bg-[var(--gold-soft)] px-3 py-1 text-gold" : "px-3 py-1"}>{i + 1}. {x}</li>)}</ol>
     {step === 0 && <section className="relative mt-8">
       <div aria-hidden="true" className="ob-ghost">YOUR WEEK</div>
       <div className="relative text-center">
@@ -252,9 +418,12 @@ export default function OnboardingPage() {
       {preview && preview.unscheduledMinutes > 0 && preview.blocks.length > 0 && <p className="mt-3 text-sm text-gold">{preview.unscheduledMinutes} minutes still needs time — it stays on the task, visible in Calendar, not hidden.</p>}
       <button className="btn btn-gold mt-8" onClick={() => applyPlan(false)}>Apply {preview?.label.toLowerCase()} plan</button>{" "}
       <button className="btn mt-8" onClick={() => setStep(0)}>Adjust</button></section>}
-    {step === 2 && <section className="mx-auto mt-8 max-w-3xl"><h1 className="text-[32px] font-light">Start your trial</h1><p className="mt-3 text-fg-muted">Students: first semester free, then €24/semester, never auto-charged. Plus: €9/month or €84/year. Free stays free. No card now.</p><p role="status" className="mt-3 rounded-xl bg-[var(--surface)] p-4 text-sm">{placed}</p>
+    {step === 2 && <section className="mx-auto mt-8 max-w-3xl"><h1 className="text-[32px] font-light">Choose your plan</h1><p className="mt-3 text-fg-muted">Free includes 15 AI actions a month. Students: first month free, then €24/semester, never auto-charged. Plus is €9/month or €84/year, paid from day one — there is no Plus trial.</p><p role="status" className="mt-3 rounded-xl bg-[var(--surface)] p-4 text-sm">{placed}</p>
       <div className="mt-6 grid gap-3 sm:grid-cols-3">{plans.map((p) => <button key={p.id} aria-pressed={plan === p.id} onClick={() => setPlan(p.id)} className={`rounded-2xl border p-5 text-left ${plan === p.id ? "border-[var(--gold)]" : "border-[var(--border)]"}`}><b>{p.name}</b><p className="mt-2 text-gold">{p.price}</p><p className="mt-2 text-sm text-fg-muted">{p.note}</p></button>)}</div>
-      <p className="mt-4 text-sm text-fg-muted">No card now. Student verification happens after signup; if it fails you stay Free.</p>
-      <button className="btn btn-gold mt-8" onClick={() => { complete(plan); void fetch("/api/welcome",{method:"POST",keepalive:true}).catch(()=>{}); try { localStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ } router.replace("/today"); }}>{plan === "free" ? "Continue free" : `Start ${plans.find((p) => p.id === plan)?.name} trial`}</button></section>}
+      <p role="status" className="mt-4 text-sm text-fg-muted">{PLAN_NEXT[plan].note}</p>
+      <div className="mt-8 flex flex-wrap items-center gap-3">
+        <button className="btn btn-gold" onClick={() => finish(PLAN_NEXT[plan].href)}>{PLAN_NEXT[plan].label}</button>
+        {plan !== "free" && <button className="btn" onClick={() => finish("/today")}>Go to Today on Free instead</button>}
+      </div></section>}
   </main>;
 }

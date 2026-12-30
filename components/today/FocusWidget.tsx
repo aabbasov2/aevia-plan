@@ -6,7 +6,7 @@ import { Check, CircleHelp, Pause, Play, RotateCcw, Sparkles, Timer, X } from "l
 import Link from "next/link";
 import { useStore } from "@/lib/store";
 import { AiDisclosure } from "@/components/privacy/AiDisclosure";
-import { remainingMilliseconds } from "@/lib/focus-time";
+import { peekPersistedFocusSession, remainingMilliseconds } from "@/lib/focus-time";
 
 const PRESETS = [5, 15, 25, 45];
 const LOCK_NAME = "aevia-focus-session-start";
@@ -80,7 +80,16 @@ export function FocusWidget({ requestedTaskId, startRequest, onStartRequestHandl
 
   useEffect(() => {
     const syncFromAnotherTab = (event: StorageEvent) => {
-      if (event.key === "aevia-plan-store" || event.key?.startsWith("aevia-plan-store:")) void Promise.resolve(useStore.persist.rehydrate()).catch(() => setSessionError("This tab couldn't sync the saved focus session."));
+      if (!(event.key === "aevia-plan-store" || event.key?.startsWith("aevia-plan-store:"))) return;
+      // Same cross-tab guard as the overlay (wave-3 QA): while this tab
+      // holds a live session, only adopt a persisted write carrying the
+      // SAME session id — never let another tab's write replace it.
+      const mine = useStore.getState().focusSession;
+      if (mine && (mine.status === "running" || mine.status === "paused")) {
+        const incoming = peekPersistedFocusSession(event.newValue);
+        if (!incoming || incoming.id !== mine.id) return;
+      }
+      void Promise.resolve(useStore.persist.rehydrate()).catch(() => setSessionError("This tab couldn't sync the saved focus session."));
     };
     window.addEventListener("storage", syncFromAnotherTab);
     return () => window.removeEventListener("storage", syncFromAnotherTab);
@@ -137,8 +146,26 @@ export function FocusWidget({ requestedTaskId, startRequest, onStartRequestHandl
       return;
     }
     try {
+      // Cross-tab: re-read the persisted store before starting, so a
+      // stale tab sees a live session started elsewhere (startSession
+      // then refuses) instead of overwriting/deleting it with its own
+      // whole-store write.
+      await Promise.resolve(useStore.persist.rehydrate()).catch(() => {});
+      const live = useStore.getState().focusSession;
+      if (live && (live.status === "running" || live.status === "paused")) {
+        setLockWarning(true);
+        return;
+      }
       const acquired = await acquireSessionLock();
       if (!acquired) {
+        setLockWarning(true);
+        return;
+      }
+      // Re-check INSIDE the lock (wave-3 QA): another tab may have
+      // started a session between the pre-lock check and acquisition.
+      const liveInsideLock = useStore.getState().focusSession;
+      if (liveInsideLock && (liveInsideLock.status === "running" || liveInsideLock.status === "paused")) {
+        releaseSessionLock();
         setLockWarning(true);
         return;
       }
@@ -233,7 +260,16 @@ export function FocusWidget({ requestedTaskId, startRequest, onStartRequestHandl
       {active ? <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
         {session?.status === "paused" ? <button type="button" className="inline-flex h-[58px] min-w-[164px] items-center justify-center gap-3 rounded-full bg-gradient-to-br from-[#f2c990] to-[#dca762] px-7 text-[14px] font-medium text-[#17110a] shadow-[0_0_36px_rgba(210,151,82,0.12)] transition hover:brightness-105" onClick={() => void runSessionControl(resume)}><Play size={15} fill="currentColor"/> Resume</button> : <button type="button" className="inline-flex h-[58px] min-w-[164px] items-center justify-center gap-3 rounded-full bg-gradient-to-br from-[#f2c990] to-[#dca762] px-7 text-[14px] font-medium text-[#17110a] shadow-[0_0_36px_rgba(210,151,82,0.12)] transition hover:brightness-105" onClick={() => void runSessionControl(pause)}><Pause size={16} fill="currentColor"/> Pause</button>}
         <button type="button" className="inline-flex h-[58px] min-w-[174px] items-center justify-center gap-3 rounded-full border border-white/[0.15] bg-black/20 px-7 text-[14px] text-[#e1d8cd] transition hover:border-white/25 hover:bg-white/[0.04]" onClick={() => void runSessionControl(end)}><X size={15}/> End session</button>
-      </div> : <p className="mt-8 text-[12px] text-white/60" role="status">{session?.status === "completed" ? `Your progress has been saved to ${artifactStyle.charAt(0).toUpperCase() + artifactStyle.slice(1)}.` : session?.status === "ended" ? "This session was saved." : "Choose a duration in the Focus panel."}</p>}
+      </div> : <div className="mt-8 flex flex-col items-center gap-4">
+        <p className="text-[12px] text-white/60" role="status">{session?.status === "completed" ? `Your progress has been saved to ${artifactStyle.charAt(0).toUpperCase() + artifactStyle.slice(1)}.` : session?.status === "ended" ? "This session was saved." : "Start a session without leaving Focus."}</p>
+        <div className="flex flex-wrap items-center justify-center gap-2" aria-label="Focus duration">
+          {PRESETS.map((minutes) => <button key={minutes} type="button" aria-pressed={duration === minutes} onClick={() => setDuration(minutes)} className={`min-h-11 rounded-full border px-4 text-[12px] transition ${duration === minutes ? "border-[#dca762]/70 bg-[#dca762]/15 text-[#f1e6d8]" : "border-white/[0.15] text-white/60 hover:text-white/90"}`}>{minutes} min</button>)}
+        </div>
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          <button type="button" className="inline-flex h-[52px] min-w-[164px] items-center justify-center gap-3 rounded-full bg-gradient-to-br from-[#f2c990] to-[#dca762] px-7 text-[14px] font-medium text-[#17110a] transition hover:brightness-105" onClick={() => void beginSession("focus", duration, session?.taskId && openTasks.some((task) => task.id === session.taskId) ? session.taskId : selectedTask?.id)}><Play size={15} fill="currentColor"/> {session?.status === "completed" || session?.status === "ended" ? "Continue focusing" : "Start focus"}</button>
+          {(session?.status === "completed" || session?.status === "ended") && <button type="button" className="inline-flex h-[52px] min-w-[150px] items-center justify-center gap-3 rounded-full border border-white/[0.15] bg-black/20 px-7 text-[14px] text-[#e1d8cd] transition hover:border-white/25 hover:bg-white/[0.04]" onClick={() => void beginSession("break", 5)}><Timer size={15}/> 5-minute break</button>}
+        </div>
+      </div>}
       {active && <button type="button" onClick={() => void runSessionControl(finish)} className="mt-2 min-h-8 px-3 text-[10px] text-white/35 transition hover:text-white/70">Complete session</button>}
       <div className="mt-8 w-full max-w-[525px] border-t border-[#d0a16a]/20 pt-5 sm:mt-10">
         <div className="flex items-center justify-center gap-4 text-left">

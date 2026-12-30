@@ -2,7 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { CalendarDays, Check, ExternalLink, LoaderCircle, Unlink } from "lucide-react";
-import { useStore } from "@/lib/store";
+import { getStoreAccountScope, useStore } from "@/lib/store";
+import { googleSyncRegistryKey, legacyGoogleSyncRegistryKey } from "@/lib/calendar-sync";
+import { track } from "@/lib/analytics";
 
 type Status = { configured: boolean; connected: boolean; email?: string | null };
 
@@ -22,7 +24,7 @@ export function GoogleCalendarSettingsCard() {
       .catch(() => { if (active) setStatus({ configured: false, connected: false }); });
 
     const result = new URLSearchParams(window.location.search).get("googleCalendar");
-    if (result === "connected") setNotice({ kind: "success", text: "Google Calendar is connected with event read and write access." });
+    if (result === "connected") { track("calendar_connected", { provider: "google" }); setNotice({ kind: "success", text: "Google Calendar is connected with event read and write access." }); }
     if (result === "denied") setNotice({ kind: "error", text: "Google authorization was cancelled." });
     if (result === "not_configured") setNotice({ kind: "error", text: "Google Calendar setup is incomplete. Add the server credentials and database migration first." });
     if (result === "scope_denied") setNotice({ kind: "error", text: "Calendar access was not granted, so nothing was connected. Connect again and allow calendar access." });
@@ -39,7 +41,21 @@ export function GoogleCalendarSettingsCard() {
       const response = await fetch("/api/google-calendar/disconnect", { method: "POST" });
       const data = await response.json().catch(() => null);
       if (!response.ok) throw new Error(data?.error || "Google Calendar could not be disconnected.");
-      useStore.setState((s) => ({ events: s.events.filter((e) => !e.googleEventId) }));
+      useStore.setState((s) => ({
+        events: s.events.filter((e) => !e.googleEventId),
+        deletedGoogleEventIds: [],
+      }));
+      // Clear THIS account's deletion tombstones/snapshot so a later
+      // reconnect does not treat disconnect-removed events as user
+      // deletions in Google. Scoped by Aevia user + Google account
+      // (QA P1 #1): another Aevia account's registry on this browser
+      // is left untouched.
+      try {
+        const email = status?.email;
+        const ownKey = googleSyncRegistryKey(getStoreAccountScope(), email);
+        if (ownKey) window.localStorage.removeItem(ownKey);
+        if (email) window.localStorage.removeItem(legacyGoogleSyncRegistryKey(email));
+      } catch { /* storage unavailable */ }
       setStatus((current) => current ? { ...current, connected: false, email: null } : current);
       setNotice(data?.googleRevoked === false ? { kind: "error", text: "Disconnected in Aevia, but Google access could not be revoked automatically. Remove Aevia at myaccount.google.com/permissions." } : { kind: "success", text: `Google Calendar disconnected. ${data?.removedSynced ?? 0} synced item(s) removed from Aevia.` });
     } catch (error) {

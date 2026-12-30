@@ -5,6 +5,9 @@ export type FirstIntent = {
   v: 1; title: string; durationMinutes?: number; deadline?: string;
   sessionMinutes?: number; confidence?: number; rationale?: string; estimateSource?: "ai" | "fallback";
   source: "trial" | "signup"; createdAt: number;
+  /** Aevia user this intent belongs to, bound at signup/first claim.
+   * A bound intent is never read by a different account (QA P1 #3). */
+  ownerId?: string;
 };
 export const INTENT_KEY = "aevia-first-intent";
 export const INTENT_TTL_MS = 24 * 60 * 60 * 1000;
@@ -39,6 +42,7 @@ export function parseIntent(raw: unknown, now = Date.now()): FirstIntent | null 
   if (typeof o.createdAt !== "number" || now - o.createdAt > INTENT_TTL_MS || o.createdAt > now + 60_000) return null;
   return { v: 1, title: o.title.trim().slice(0, 200),
     source: o.source === "trial" ? "trial" : "signup", createdAt: o.createdAt,
+    ...(typeof o.ownerId === "string" && o.ownerId ? { ownerId: o.ownerId } : {}),
     ...(typeof o.durationMinutes === "number" && o.durationMinutes > 0 ? { durationMinutes: Math.round(o.durationMinutes) } : {}),
     ...(typeof o.deadline === "string" && o.deadline ? { deadline: o.deadline } : {}),
     ...(typeof o.sessionMinutes === "number" && o.sessionMinutes > 0 ? { sessionMinutes: Math.round(o.sessionMinutes) } : {}),
@@ -56,4 +60,43 @@ export function readIntent(now = Date.now(), storage: StorageLike | null = sessi
 }
 export function clearIntent(storage: StorageLike | null = session()): void {
   try { storage?.removeItem(INTENT_KEY); } catch { /* ignore */ }
+}
+
+/** Bind a stored intent to the account that just signed up. */
+export function bindIntentToUser(
+  userId: string,
+  storage: StorageLike | null = session(),
+): FirstIntent | null {
+  const intent = readIntent(Date.now(), storage);
+  if (!intent || !userId) return intent;
+  if (intent.ownerId && intent.ownerId !== userId) {
+    clearIntent(storage);
+    return null;
+  }
+  const bound = { ...intent, ownerId: userId };
+  saveIntent(bound, storage);
+  return bound;
+}
+
+/**
+ * Read the intent for a specific account (onboarding). An intent bound
+ * to a different account is deleted unread — a previous visitor's task
+ * must never prefill the next account on a shared browser (QA P1 #3).
+ * An unbound intent (typed pre-signup in this tab session) is claimed
+ * by this account so a later account switch cannot read it.
+ */
+export function claimIntentForUser(
+  userId: string | null,
+  now = Date.now(),
+  storage: StorageLike | null = session(),
+): FirstIntent | null {
+  const intent = readIntent(now, storage);
+  if (!intent) return null;
+  if (!userId) return intent;
+  if (intent.ownerId && intent.ownerId !== userId) {
+    clearIntent(storage);
+    return null;
+  }
+  if (!intent.ownerId) saveIntent({ ...intent, ownerId: userId }, storage);
+  return { ...intent, ownerId: userId };
 }

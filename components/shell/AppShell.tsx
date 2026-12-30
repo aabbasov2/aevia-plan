@@ -3,11 +3,11 @@
 import { usePathname } from "next/navigation";
 import { Sidebar } from "./Sidebar";
 import { DndProvider } from "./DndProvider";
-import { ComingSoon } from "./ComingSoon";
 import { useEffect, useState, type ReactNode } from "react";
 import { FocusExperienceOverlay } from "@/components/today/FocusExperienceOverlay";
 import { useStore } from "@/lib/store";
 import { Focus } from "lucide-react";
+import { shellMode } from "./app-shell-routes";
 import { isPublicRoute } from "@/lib/public-routes";
 import { ToastHost } from "@/components/ui/Toast";
 import { useAiBusy } from "@/lib/ai-busy";
@@ -19,7 +19,6 @@ export function AppShell({ children }: { children: ReactNode }) {
   const aiBusy = useAiBusy((s) => s.count > 0);
   const pathname = usePathname();
   const [sidebarHidden, setSidebarHidden] = useState(false);
-  const isMvpRoute = ["/today", "/plan", "/tasks", "/calendar", "/aevia", "/thoughts", "/projects", "/commitments", "/inbox", "/focus-world", "/membership"].includes(pathname);
 
   useEffect(() => {
     setSidebarHidden(window.localStorage.getItem(SIDEBAR_VISIBILITY_KEY) === "true");
@@ -30,8 +29,11 @@ export function AppShell({ children }: { children: ReactNode }) {
     window.localStorage.setItem(SIDEBAR_VISIBILITY_KEY, String(hidden));
   }
 
-  if (isPublicRoute(pathname) || pathname === "/pitch" || pathname === "/settings/password" || pathname === "/onboarding") return <>{children}<AuthRevealOverlay /><ToastHost /></>;
-  if (!isMvpRoute) return <ComingSoon />;
+  const mode = shellMode(pathname, isPublicRoute);
+  // "not-found": children is Next's app/not-found.tsx (real 404). Render
+  // it bare — never mask unknown routes with "Coming soon", and never
+  // wrap them in the authenticated app shell.
+  if (mode !== "app") return <>{children}<AuthRevealOverlay /><ToastHost /></>;
 
   return (
     <DndProvider>

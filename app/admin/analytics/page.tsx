@@ -1,23 +1,15 @@
 import type { Metadata } from "next";
 import { aggregateAnalytics, analyticsAdmin, type AiUsageRow, type ProductEventRow } from "@/lib/analytics-server";
-import { createClient } from "@/lib/supabase/server";
+import { requireAdmin } from "@/lib/admin-gate-server";
 
 export const metadata: Metadata = { title: "Analytics — Admin", robots: { index: false, follow: false } };
 export const dynamic = "force-dynamic";
 
-// Private founder dashboard. Fail-closed: only emails in ADMIN_EMAILS
-// (comma-separated, server env) may view; unset = nobody.
+// Private founder dashboard. Fail-closed admin gate (lib/admin-gate.ts):
+// ADMIN_USER_IDS UUID allowlist preferred, confirmed-email fallback,
+// optional AAL2; non-admins get a plain 404 and the attempt is audited.
 export default async function AdminAnalyticsPage() {
-  const allowed = (process.env.ADMIN_EMAILS ?? "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
-  let email = "";
-  try {
-    const { data } = await (await createClient()).auth.getUser();
-    email = (data.user?.email ?? "").toLowerCase();
-  } catch { /* not signed in */ }
-  if (!email || !allowed.includes(email)) {
-    return <main className="mx-auto max-w-xl p-8"><h1 className="text-xl">Not available</h1>
-      <p className="mt-2 text-sm text-fg-muted">Sign in with an admin account (ADMIN_EMAILS) to view analytics.</p></main>;
-  }
+  await requireAdmin("admin/analytics");
   const admin = analyticsAdmin();
   if (!admin) return <main className="mx-auto max-w-xl p-8">Supabase service role not configured.</main>;
   const since = new Date(Date.now() - 90 * 86_400_000).toISOString();
@@ -58,7 +50,7 @@ export default async function AdminAnalyticsPage() {
             <span className="font-mono text-xs">{u.userId.slice(0, 8)}…</span>
             <span>{u.calls} calls · {u.tokens.toLocaleString()} tok · €{u.costEur.toFixed(3)}</span></div>)}
       </section>
-      <p className="text-xs text-fg-muted">Traffic/referrers: Plausible dashboard (needs NEXT_PUBLIC_PLAUSIBLE_DOMAIN). Raw events pruned after 13 months.</p>
+      <p className="text-xs text-fg-muted">First-party events only (Supabase). Raw events pruned after 13 months.</p>
     </main>
   );
 }

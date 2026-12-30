@@ -7,6 +7,7 @@ import Image from "next/image";
 import type { FocusSession } from "@/lib/focus-time";
 import type { FocusArtifactStyle, Task } from "@/lib/types";
 import { useStore } from "@/lib/store";
+import { useEscapeClose } from "@/components/ui/useEscapeClose";
 import { artifactMask, artifactReveal, FOCUS_ARTIFACT_MILESTONES } from "@/lib/focus-artifact-progress";
 
 const ARTWORK_WIDTH = 1600;
@@ -136,6 +137,7 @@ export function downloadFocusRecap(style: FocusArtifactStyle, month: Date, sessi
 
 export function FocusProgressCard({ sessions, tasks }: { sessions: FocusSession[]; tasks: Task[] }) {
   const [open, setOpen] = useState(false);
+  useEscapeClose(open, () => setOpen(false));
   const [monthOffset, setMonthOffset] = useState(0);
   const style = useStore((state) => state.focusArtifact);
   const setStyle = useStore((state) => state.setFocusArtifact);

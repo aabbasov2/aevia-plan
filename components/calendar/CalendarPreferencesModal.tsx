@@ -6,8 +6,11 @@ import { useStore } from "@/lib/store";
 import { formatHm } from "@/lib/time";
 import type { PlannerPreferences } from "@/lib/types";
 import { planningWeekStart } from "@/lib/planner";
+import { useEscapeClose } from "@/components/ui/useEscapeClose";
+import { Chip } from "@/components/ui/Chip";
+import { showToast } from "@/components/ui/Toast";
 
-const TIME_OPTIONS = Array.from({ length: 35 }, (_, index) => 6 * 60 + index * 30);
+const TIME_OPTIONS = Array.from({ length: 48 }, (_, index) => index * 30);
 const BUFFER_OPTIONS = [0, 5, 10, 15, 20, 30];
 const LUNCH_DURATIONS = [30, 45, 60, 90];
 
@@ -34,17 +37,29 @@ export function CalendarPreferencesModal({
     }
   }, [open, preferences]);
 
+  useEscapeClose(open, () => onOpenChange(false));
+
   if (!open) return null;
 
+  const overnight = draft.workEndMinutes < draft.workStartMinutes;
   function save() {
-    if (draft.workEndMinutes <= draft.workStartMinutes) {
-      setMessage("Workday end must be later than its start.");
+    if (draft.workEndMinutes === draft.workStartMinutes) {
+      setMessage("Workday start and end cannot be the same time. An end earlier than the start means an overnight window ending the next day.");
       return;
     }
     if ((draft.lunchMode??"flexible")==="flexible" && ((draft.lunchWindowEndMinutes??900)-(draft.lunchWindowStartMinutes??690) < draft.lunchDurationMinutes)) { setMessage("Lunch window must be at least as long as lunch."); return; }
-    if (draft.lunchMode==="fixed" && (draft.lunchStartMinutes < draft.workStartMinutes || draft.lunchStartMinutes + draft.lunchDurationMinutes > draft.workEndMinutes)) { setMessage("Fixed lunch needs to fit inside your working hours."); return; }
+    if (draft.lunchMode==="fixed") {
+      // Overnight-aware: measure lunch as an offset into the work window.
+      const windowMinutes = (draft.workEndMinutes - draft.workStartMinutes + 1440) % 1440;
+      const lunchOffset = (draft.lunchStartMinutes - draft.workStartMinutes + 1440) % 1440;
+      if (lunchOffset + draft.lunchDurationMinutes > windowMinutes) { setMessage("Fixed lunch needs to fit inside your working hours."); return; }
+    }
     updatePlannerPreferences(draft);
-    ensureLunchEvents(weekStartMs);
+    const lunch = ensureLunchEvents(weekStartMs);
+    if (lunch.noFitDays.length > 0) {
+      const days = lunch.noFitDays.map((iso) => new Date(`${iso}T12:00:00`).toLocaleDateString([], { weekday: "short" })).join(", ");
+      showToast({ message: `No lunch fits on ${days} — those days are fully booked around your lunch window, so no lunch block was placed.` });
+    }
     if (weekStartMs === planningWeekStart(new Date()).getTime()) planWeek(weekStartMs);
     onOpenChange(false);
   }
@@ -55,6 +70,7 @@ export function CalendarPreferencesModal({
       onClick={() => onOpenChange(false)}
     >
       <div
+        role="dialog" aria-modal="true" aria-label="Calendar preferences"
         className="card-raised max-h-[calc(100vh-2rem)] w-full max-w-lg overflow-y-auto p-5 fade-in sm:p-6"
         onClick={(event) => event.stopPropagation()}
       >
@@ -75,19 +91,18 @@ export function CalendarPreferencesModal({
               <TimeField label="Start" value={draft.workStartMinutes} onChange={(value) => setDraft({ ...draft, workStartMinutes: value })} />
               <TimeField label="End" value={draft.workEndMinutes} onChange={(value) => setDraft({ ...draft, workEndMinutes: value })} />
             </div>
+            <p className="mt-2 meta">{overnight
+              ? `Overnight window: ${formatHm(draft.workStartMinutes)}–${formatHm(draft.workEndMinutes)} next day. Aevia plans into the night hours.`
+              : "An end earlier than the start (e.g. 22:00–06:00) sets an overnight window ending the next day."}</p>
           </div>
 
           <div>
             <div className="mb-2 wordmark text-[10px] text-fg-muted">BUFFER BETWEEN EVENTS</div>
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Buffer between events">
               {BUFFER_OPTIONS.map((minutes) => (
-                <button
-                  key={minutes}
-                  className={`chip cursor-pointer px-3 py-1.5 ${draft.bufferMinutes === minutes ? "border-[var(--gold)] bg-[var(--gold-soft)] text-fg" : "hover:text-fg"}`}
-                  onClick={() => setDraft({ ...draft, bufferMinutes: minutes })}
-                >
+                <Chip key={minutes} selected={draft.bufferMinutes === minutes} className="px-3 py-1.5" onClick={() => setDraft({ ...draft, bufferMinutes: minutes })}>
                   {minutes === 0 ? "None" : `${minutes} min`}
-                </button>
+                </Chip>
               ))}
             </div>
             <p className="mt-2 meta">Aevia keeps this space around meetings, lunch, and focus blocks.</p>
@@ -95,7 +110,7 @@ export function CalendarPreferencesModal({
 
           <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
             <div className="mb-3 wordmark text-[10px] text-fg-muted">LUNCH — FLEXIBLE BY DEFAULT</div>
-            <div className="mb-3 flex flex-wrap gap-2">{(["flexible","fixed","off"] as const).map(m=><button key={m} className={`chip cursor-pointer px-3 py-1.5 capitalize ${(draft.lunchMode??"flexible")===m?"border-[var(--gold)] bg-[var(--gold-soft)] text-fg":"hover:text-fg"}`} onClick={()=>setDraft({...draft,lunchMode:m,lunchEnabled:m!=="off"})}>{m==="off"?"No lunch block":m}</button>)}</div>
+            <div className="mb-3 flex flex-wrap gap-2" role="group" aria-label="Lunch mode">{(["flexible","fixed","off"] as const).map(m=><Chip key={m} selected={(draft.lunchMode??"flexible")===m} className="px-3 py-1.5 capitalize" onClick={()=>setDraft({...draft,lunchMode:m,lunchEnabled:m!=="off"})}>{m==="off"?"No lunch block":m}</Chip>)}</div>
             <div className="grid grid-cols-2 gap-3">
               {(draft.lunchMode??"flexible")==="flexible" ? <><TimeField label="Earliest" value={draft.lunchWindowStartMinutes??690} onChange={(value)=>setDraft({...draft,lunchWindowStartMinutes:value})} /><TimeField label="Latest end" value={draft.lunchWindowEndMinutes??900} onChange={(value)=>setDraft({...draft,lunchWindowEndMinutes:value})} /></> : <TimeField label="Starts" value={draft.lunchStartMinutes} onChange={(value) => setDraft({ ...draft, lunchStartMinutes: value })} />}
               <label>

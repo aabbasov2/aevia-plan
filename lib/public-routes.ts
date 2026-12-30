@@ -8,12 +8,15 @@ export const PUBLIC_ROUTES = new Set([
   "/terms",
   "/accessibility",
   "/for-working-students",
+  "/best-ai-planner-for-working-students",
+  "/guides",
   "/pricing",
   "/capacity-checker",
   "/trial",
   "/compare",
   "/et",
   "/robots.txt",
+  "/llms.txt",
   "/sitemap.xml",
   "/manifest.webmanifest",
   "/opengraph-image",
@@ -22,7 +25,7 @@ export const PUBLIC_ROUTES = new Set([
 ]);
 
 export function isPublicRoute(pathname: string) {
-  return PUBLIC_ROUTES.has(pathname) || pathname.startsWith("/compare/") || pathname === "/auth/callback" || pathname === "/auth/confirm" || pathname === "/api/ai/estimate-task" || pathname === "/api/billing/webhook" || pathname === "/api/analytics/event"; // webhook Stripe-signed; analytics consent+allowlist verified in route
+  return PUBLIC_ROUTES.has(pathname) || pathname.startsWith("/compare/") || pathname.startsWith("/guides/") || pathname === "/auth/callback" || pathname === "/auth/confirm" || pathname === "/api/ai/estimate-task" || pathname === "/api/billing/webhook" || pathname === "/api/analytics/event"; // webhook Stripe-signed; analytics consent+allowlist verified in route
 }
 
 export function safeNextPath(value: string | null | undefined, fallback = "/today") {
@@ -37,5 +40,9 @@ export function safeNextPath(value: string | null | undefined, fallback = "/toda
   }
 }
 
-export const APP_ROUTES = ["/today","/tasks","/calendar","/thoughts","/aevia","/projects","/commitments","/inbox","/focus-world","/settings","/onboarding","/pitch"];
+// Item 24: /plan and /membership were reachable unauthenticated (200,
+// indexable). They are app routes: middleware redirects signed-out
+// visitors to /signin. /admin likewise (page also fail-closed checks
+// the admin allowlist server-side).
+export const APP_ROUTES = ["/today","/plan","/tasks","/calendar","/thoughts","/aevia","/projects","/commitments","/inbox","/focus-world","/membership","/settings","/onboarding","/pitch","/admin"];
 export function isAppRoute(pathname: string) { return APP_ROUTES.some(r => pathname === r || pathname.startsWith(r + "/")); }

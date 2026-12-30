@@ -1,6 +1,32 @@
+import { createHash } from "node:crypto";
 import { PLANS, type PlanId } from "./billing.ts";
 import { releaseAiSpendReserve, reserveAiSpend } from "./ai-spend.ts";
 import { counterStore, type CounterStore } from "./shared-rate-limit.ts";
+
+/**
+ * Server-side idempotency store key for one AI request (wave-3, QA AI
+ * cluster). The full client key is SHA-256 hashed together with an
+ * explicit scope (route + request-body hash, supplied by the route)
+ * instead of being truncated to 128 chars: two distinct keys sharing
+ * a 128-char prefix used to collide into a false 409, and the same
+ * raw key replayed against a different route/body used to collide
+ * into a false duplicate. Callers that pass no scope rely on the
+ * client key itself embedding the route+body fingerprint
+ * (lib/ai-idempotency.ts aiPayloadFingerprint), which the hash
+ * preserves in full.
+ */
+export function scopedAiIdempotencyKey(
+  owner: string,
+  idempotencyKey: string,
+  scope?: string | null,
+): string {
+  const digest = createHash("sha256")
+    .update(scope ?? "")
+    .update("\0")
+    .update(idempotencyKey)
+    .digest("hex");
+  return `aevia:ai:idem:${owner}:${digest}`;
+}
 
 // Tier AI quota (Patch 4): monthly cap + daily fair-use sub-cap per plan
 // (Free 15/5, Student 150/20, Plus 300/30), vision weight 3, shared-store
@@ -18,6 +44,19 @@ import { counterStore, type CounterStore } from "./shared-rate-limit.ts";
 // allowance. Both deviations favour the user, never the abuser.
 
 export const AI_VISION_WEIGHT = 3;
+
+/**
+ * Refund budget: max quota units refunded per account per UTC day
+ * (env AI_MAX_REFUNDS_PER_DAY, default 10). Without it, prompts that
+ * reliably produce unusable output loop forever — quota refunded every
+ * time, provider spend burned until the €50 ceiling dies for everyone
+ * (inventory 11 free-burn loop). Past the budget the charge stands;
+ * legitimate provider outages still refund the first 10 units/day.
+ */
+export function maxRefundsPerDay() {
+  const parsed = Number(process.env.AI_MAX_REFUNDS_PER_DAY);
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : 10;
+}
 
 export type AiReservation =
   | {
@@ -76,6 +115,11 @@ export async function reserveAiCall(input: {
   weight?: number;
   /** Client Idempotency-Key header, if sent: retries don't double-count. */
   idempotencyKey?: string | null;
+  /**
+   * Route + request-body hash scoping the idempotency key (see
+   * scopedAiIdempotencyKey). Routes should always pass it.
+   */
+  idempotencyScope?: string | null;
   now?: Date;
   store?: CounterStore;
 }): Promise<AiReservation> {
@@ -90,6 +134,11 @@ export async function reserveAiCall(input: {
   const monthTtl = Math.ceil((monthReset.getTime() - now.getTime()) / 1000) + 3600;
   const dayTtl = Math.ceil((dayReset.getTime() - now.getTime()) / 1000) + 3600;
 
+  // Fail closed in production without the shared store: per-instance
+  // memory counters multiply every cap (quota, ceiling, idempotency)
+  // by instance count. Local/dev keeps the memory fallback.
+  if (process.env.NODE_ENV === "production" && !store.shared) return UNAVAILABLE;
+
   try {
     const spend = await reserveAiSpend({ weight, now, store });
     if (!spend.allowed) {
@@ -100,18 +149,30 @@ export async function reserveAiCall(input: {
         body: {
           error:
             spend.scope === "month"
-              ? "Aevia AI has reached this month's beta budget and is paused until it resets. Your plan and core planning still work."
-              : "Aevia AI has reached today's beta budget and is paused until tomorrow. Your plan and core planning still work.",
+              ? "Aevia AI has reached this month's overall fair-use budget and is paused until it resets — this can happen even if your own allowance remains. Your plan and core planning still work."
+              : "Aevia AI has reached today's overall fair-use budget and is paused until tomorrow — this can happen even if your own allowance remains. Your plan and core planning still work.",
           resetAt: spend.resetAt,
-          scope: spend.scope,
+          scope: spend.scope === "month" ? "month" : "day",
         },
       };
     }
     const spendReserveMicroEur = spend.reserveMicro;
     const releaseSpend = async () => { try { await releaseAiSpendReserve(spendReserveMicroEur, { now, store }); } catch { /* reservation stays counted: fail-closed */ } };
 
-    if (input.idempotencyKey) {
-      const idemKey = `aevia:ai:idem:${input.userId}:${input.idempotencyKey.slice(0, 128)}`;
+    const idemKey = input.idempotencyKey
+      ? scopedAiIdempotencyKey(input.userId, input.idempotencyKey, input.idempotencyScope)
+      : null;
+    // Release the key whenever this attempt does not consume quota
+    // (cap rejection or refund): a retry with the same stable key must
+    // be allowed to run, not 409 for the key's whole 10-minute TTL.
+    const releaseIdem = async () => {
+      if (!idemKey) return;
+      try {
+        const seen = (await store.get(idemKey)) ?? 0;
+        if (seen > 0) await store.decrement(idemKey, seen);
+      } catch { /* key expires on its own; fail-closed meanwhile */ }
+    };
+    if (idemKey) {
       const seen = await store.increment(idemKey, 1, 600);
       if (seen > 1) {
         // Duplicate Idempotency-Key: never run the provider again uncharged.
@@ -120,7 +181,7 @@ export async function reserveAiCall(input: {
         return {
           allowed: false,
           status: 409,
-          retryAfterSeconds: 60,
+          retryAfterSeconds: 10,
           body: { error: "This AI request was already submitted. Wait for it to finish, then try a new request." },
         };
       }
@@ -129,6 +190,7 @@ export async function reserveAiCall(input: {
     const monthCount = await store.increment(monthKey, weight, monthTtl);
     if (monthCount > plan.aiMonthlyCap) {
       await releaseSpend();
+      await releaseIdem();
       await store.decrement(monthKey, weight);
       return {
         allowed: false,
@@ -149,6 +211,7 @@ export async function reserveAiCall(input: {
     const dayCount = await store.increment(dayKey, weight, dayTtl);
     if (dayCount > plan.aiDailySubCap) {
       await releaseSpend();
+      await releaseIdem();
       await store.decrement(dayKey, weight);
       await store.decrement(monthKey, weight);
       return {
@@ -182,8 +245,20 @@ export async function reserveAiCall(input: {
         if (refunded) return;
         refunded = true;
         try {
-          await store.decrement(monthKey, weight);
-          await store.decrement(dayKey, weight);
+          // Refund budget (free-burn loop guard): only the units still
+          // inside today's budget come back. monthKey/dayKey are the
+          // reservation's own period keys, so a refund after midnight
+          // never decrements the new period's counters.
+          const refundKey = `aevia:ai:refunds:day:${input.userId}:${now.toISOString().slice(0, 10)}`;
+          const refundedToday = await store.increment(refundKey, weight, dayTtl);
+          const refundable = Math.max(0, Math.min(weight, maxRefundsPerDay() - (refundedToday - weight)));
+          if (refundable > 0) {
+            await store.decrement(monthKey, refundable);
+            await store.decrement(dayKey, refundable);
+          } else {
+            console.warn("[ai-quota] refund budget exhausted; charge stands for", input.userId);
+          }
+          await releaseIdem();
           if (!spendRecorded) await releaseSpend();
         } catch {
           console.warn("[ai-quota] refund failed; allowance may undercount by", weight);
@@ -193,5 +268,106 @@ export async function reserveAiCall(input: {
   } catch {
     // Shared store configured but unreachable: fail closed for AI (spec).
     return UNAVAILABLE;
+  }
+}
+
+export type AnonAiReservation =
+  | {
+      allowed: true;
+      /** False when counters are per-instance memory (local/dev only). */
+      shared: boolean;
+      /**
+       * Give back the IP quota unit and the dedupe key. Call on every
+       * non-success outcome (provider error, unusable output, spend
+       * denial) so an anonymous retry after a failure is not burned
+       * twice — the signed-in path releases its idempotency key on
+       * refund the same way. Idempotent; never call on success.
+       */
+      release: () => Promise<void>;
+    }
+  | {
+      allowed: false;
+      shared: boolean;
+      /** True when the denial is a duplicate/in-flight dedupe hit. */
+      duplicate: boolean;
+      retryAfterSeconds: number;
+    };
+
+/**
+ * Anonymous AI attempt reservation (wave-3, QA AI cluster): per-IP
+ * daily quota + optional Idempotency-Key dedupe in the shared counter
+ * store, replacing the estimate route's fire-and-forget rate-limit
+ * checks, which could never be released — an anon provider failure
+ * burned the IP's 3/day quota and its dedupe key, so the honest
+ * retry was denied while a fresh IP sailed through. Dedupe is checked
+ * first so a duplicate never burns IP quota; an IP-quota denial
+ * releases the dedupe key again, mirroring reserveAiCall.
+ */
+export async function reserveAnonAiAttempt(input: {
+  ip: string;
+  /** Per-IP attempts per UTC day. */
+  limit?: number;
+  idempotencyKey?: string | null;
+  /** Route + body hash scoping the dedupe key. */
+  idempotencyScope?: string | null;
+  now?: Date;
+  store?: CounterStore;
+}): Promise<AnonAiReservation> {
+  const now = input.now ?? new Date();
+  const store = input.store ?? counterStore();
+  const shared = store.shared;
+  const limit = Math.max(1, Math.floor(input.limit ?? 3));
+  const day = now.toISOString().slice(0, 10);
+  const ipKey = `aevia:ai:anon:day:${input.ip}:${day}`;
+  const ipTtl = Math.ceil((nextDayStart(now).getTime() - now.getTime()) / 1000) + 3600;
+  const dedupeKey = input.idempotencyKey
+    ? scopedAiIdempotencyKey(`anon:${input.ip}`, input.idempotencyKey, input.idempotencyScope)
+    : null;
+
+  // Same fail-closed rule as reserveAiCall: per-instance counters in
+  // production would multiply the anon allowance by instance count.
+  if (process.env.NODE_ENV === "production" && !shared) {
+    return { allowed: false, shared, duplicate: false, retryAfterSeconds: 60 };
+  }
+
+  const releaseKey = async (key: string, amount: number) => {
+    try {
+      const seen = (await store.get(key)) ?? 0;
+      if (seen > 0) await store.decrement(key, Math.min(amount, seen));
+    } catch { /* key expires on its own; fail-closed meanwhile */ }
+  };
+
+  try {
+    if (dedupeKey) {
+      const seen = await store.increment(dedupeKey, 1, 600);
+      if (seen > 1) {
+        return { allowed: false, shared, duplicate: true, retryAfterSeconds: 10 };
+      }
+    }
+    const count = await store.increment(ipKey, 1, ipTtl);
+    if (count > limit) {
+      await releaseKey(ipKey, 1);
+      if (dedupeKey) await releaseKey(dedupeKey, 1);
+      return {
+        allowed: false,
+        shared,
+        duplicate: false,
+        retryAfterSeconds: Math.max(1, Math.ceil((nextDayStart(now).getTime() - now.getTime()) / 1000)),
+      };
+    }
+    let released = false;
+    return {
+      allowed: true,
+      shared,
+      release: async () => {
+        if (released) return;
+        released = true;
+        await releaseKey(ipKey, 1);
+        if (dedupeKey) await releaseKey(dedupeKey, 1);
+      },
+    };
+  } catch {
+    // Shared store unreachable: fail closed for AI (spec).
+    return { allowed: false, shared, duplicate: false, retryAfterSeconds: 60 };
   }
 }

@@ -607,7 +607,7 @@ export function CodeField({
   );
 }
 
-export function GoogleButton({ next, onError }: { next: string; onError: (message: string) => void }) {
+export function GoogleButton({ next, onError, termsNotice = false }: { next: string; onError: (message: string) => void; termsNotice?: boolean }) {
   const [busy, setBusy] = useState(false);
   async function signInWithGoogle() {
     if (busy || !authConfigured) return;
@@ -641,6 +641,9 @@ export function GoogleButton({ next, onError }: { next: string; onError: (messag
       </button>
       <p className="mt-2 text-center text-[12px] leading-[18px] text-fg-muted">
         Signing in doesn’t give Aevia access to your calendar.
+        {termsNotice ? (
+          <> New here? You’ll confirm you’re 18 or over and accept the Terms after Google sign-in.</>
+        ) : null}
       </p>
       <div className="my-5 flex items-center gap-3" aria-hidden="true">
         <span className="h-px flex-1 bg-[var(--border-strong)]" />

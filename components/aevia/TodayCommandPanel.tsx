@@ -8,7 +8,7 @@ import { AeviaArc } from "@/components/brand/AeviaArc";
 import { DayRecoveryModal } from "@/components/aevia/DayRecoveryModal";
 import { AiDisclosure } from "@/components/privacy/AiDisclosure";
 import { useStore } from "@/lib/store";
-import { useAiBusy } from "@/lib/ai-busy";
+import { aiFetch, useAiBusy } from "@/lib/ai-busy";
 import { track } from "@/lib/analytics";
 import type { CalendarEvent, ProjectKey, Task } from "@/lib/types";
 import { PROJECTS } from "@/lib/projects";
@@ -20,6 +20,9 @@ type PlanPreview = {
   targetWeek: Date;
   blocks: Array<{ task: Task; start: string; durationMinutes: number }>;
   unscheduled: string[];
+  unscheduledMinutesByTask: Record<string, number>;
+  late: string[];
+  lateMinutesByTask: Record<string, number>;
   replacedEvents: CalendarEvent[];
   keptEvents: CalendarEvent[];
   snapshotKey: string;
@@ -129,6 +132,39 @@ export function TodayCommandPanel({ onStartFocus, presentation = "inline" }: { o
   const markEventPromptAsked = useStore((state) => state.markEventPromptAsked);
   const respondToEventPrompt = useStore((state) => state.respondToEventPrompt);
   const toggleComplete = useStore((state) => state.toggleComplete);
+  const setFocusModeOpen = useStore((state) => state.setFocusModeOpen);
+  // Dead-button fix (item 29): on /aevia no onStartFocus is passed, so
+  // "Start focus" used to mark the prompt answered and do nothing.
+  // Cross-tab guard (wave-3 QA): this path previously called
+  // startFocusSession with NO rehydrate and NO lock, so a stale tab
+  // could overwrite a session live in another tab. Now it takes the
+  // same Web Lock as FocusWidget ("aevia-focus-session-start") and
+  // re-reads the persisted store + re-checks for a live session
+  // INSIDE the lock, immediately before starting.
+  const startFocusGuarded = async (taskId: string, durationMinutes: number) => {
+    const attemptStart = async (): Promise<boolean> => {
+      await Promise.resolve(useStore.persist.rehydrate()).catch(() => {});
+      const state = useStore.getState();
+      const live = state.focusSession;
+      if (live && (live.status === "running" || live.status === "paused")) return false;
+      return state.startFocusSession(taskId, durationMinutes);
+    };
+    let started = false;
+    if (typeof navigator !== "undefined" && navigator.locks) {
+      await navigator.locks
+        .request("aevia-focus-session-start", { ifAvailable: true }, async (lock) => {
+          if (!lock) return; // another tab is starting a session now
+          started = await attemptStart();
+        })
+        .catch(() => {});
+    } else {
+      started = await attemptStart();
+    }
+    if (started) setFocusModeOpen(true);
+  };
+  const handleStartFocus = onStartFocus ?? ((taskId: string, durationMinutes: number) => {
+    void startFocusGuarded(taskId, durationMinutes);
+  });
   const createTask = useStore((state) => state.createTask);
   const createEvent = useStore((state) => state.createEvent);
   const scheduleUnscheduledTask = useStore((state) => state.scheduleUnscheduledTask);
@@ -257,7 +293,7 @@ export function TodayCommandPanel({ onStartFocus, presentation = "inline" }: { o
     useAiBusy.getState().begin();
     try {
       const now = new Date();
-      const response = await fetch("/api/ai/interpret-command", {
+      const response = await aiFetch("/api/ai/interpret-command", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -297,7 +333,7 @@ export function TodayCommandPanel({ onStartFocus, presentation = "inline" }: { o
               addAssistantMessage(`I’ve prepared “${command.taskTitle}” for ${durationMinutes} minutes. Accept once and I’ll add it to Tasks and find an open slot.`);
               break;
             }
-            const taskResponse = await fetch("/api/ai/interpret-task", {
+            const taskResponse = await aiFetch("/api/ai/interpret-task", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
@@ -393,7 +429,7 @@ export function TodayCommandPanel({ onStartFocus, presentation = "inline" }: { o
     const replacedEvents = managedEvents.filter((event) => !event.taskId || !unscheduled.has(event.taskId));
     const keptEvents = managedEvents.filter((event) => Boolean(event.taskId && unscheduled.has(event.taskId)));
     if (responseText) addAssistantMessage(responseText);
-    setPlanPreview({ targetWeek, blocks, unscheduled: plan.unscheduled, replacedEvents, keptEvents, snapshotKey: JSON.stringify({ tasks: currentTasks, events: currentEvents, preferences: currentPreferences }) });
+    setPlanPreview({ targetWeek, blocks, unscheduled: plan.unscheduled, unscheduledMinutesByTask: plan.unscheduledMinutesByTask, late: plan.late, lateMinutesByTask: plan.lateMinutesByTask, replacedEvents, keptEvents, snapshotKey: JSON.stringify({ tasks: currentTasks, events: currentEvents, preferences: currentPreferences }) });
   }
 
   function planToday() {
@@ -557,7 +593,7 @@ export function TodayCommandPanel({ onStartFocus, presentation = "inline" }: { o
             </div>
             <div className="flex justify-end gap-2 border-t border-white/[0.07] px-4 py-3"><button type="button" className="btn h-8 px-3 text-[10px]" onClick={() => { track("ai_proposal_rejected", { surface: "command" }); setActionProposal(null); }}>Dismiss</button><button type="button" className="btn btn-gold h-8 px-3 text-[10px]" onClick={acceptActionProposal}>Accept and add <ArrowUpRight size={12} /></button></div>
           </div>}
-          {pendingEventPrompts.map(({ type, event, task }) => <div key={`${type}-${event.id}`} className="mx-1 rounded-xl border border-[#e5c58e]/15 bg-[#151519]/90 px-3.5 py-3 text-[12px] leading-5 text-[#e8dfd2]"><div className="flex items-start gap-2"><AeviaArc size={15} className="mt-1" /><p>{type === "focus" ? `Focus block · ${task.title} at ${format(new Date(event.start), "HH:mm")}` : `${task.title} block ended at ${format(new Date(new Date(event.start).getTime() + event.durationMinutes * 60_000), "HH:mm")}`}</p></div><div className="mt-2 flex flex-wrap gap-2 pl-5">{type === "focus" ? <><button type="button" className="btn btn-gold h-7 px-2.5 text-[10px]" onClick={() => { respondToEventPrompt(event.id, "focus", "started"); onStartFocus?.(task.id, event.durationMinutes, event.id); }}>Start focus</button><button type="button" className="btn h-7 px-2.5 text-[10px]" onClick={() => respondToEventPrompt(event.id, "focus", "skipped")}>Not now</button></> : <><button type="button" className="btn btn-gold h-7 px-2.5 text-[10px]" onClick={() => { respondToEventPrompt(event.id, "completion", "done"); toggleComplete(task.id); }}>Yes, mark done</button><button type="button" className="btn h-7 px-2.5 text-[10px]" onClick={() => respondToEventPrompt(event.id, "completion", "not_done")}>Not yet</button></>}</div></div>)}
+          {pendingEventPrompts.map(({ type, event, task }) => <div key={`${type}-${event.id}`} className="mx-1 rounded-xl border border-[#e5c58e]/15 bg-[#151519]/90 px-3.5 py-3 text-[12px] leading-5 text-[#e8dfd2]"><div className="flex items-start gap-2"><AeviaArc size={15} className="mt-1" /><p>{type === "focus" ? `Focus block · ${task.title} at ${format(new Date(event.start), "HH:mm")}` : `${task.title} block ended at ${format(new Date(new Date(event.start).getTime() + event.durationMinutes * 60_000), "HH:mm")}`}</p></div><div className="mt-2 flex flex-wrap gap-2 pl-5">{type === "focus" ? <><button type="button" className="btn btn-gold h-7 px-2.5 text-[10px]" onClick={() => { respondToEventPrompt(event.id, "focus", "started"); handleStartFocus(task.id, event.durationMinutes, event.id); }}>Start focus</button><button type="button" className="btn h-7 px-2.5 text-[10px]" onClick={() => respondToEventPrompt(event.id, "focus", "skipped")}>Not now</button></> : <><button type="button" className="btn btn-gold h-7 px-2.5 text-[10px]" onClick={() => { respondToEventPrompt(event.id, "completion", "done"); toggleComplete(task.id); }}>Yes, mark done</button><button type="button" className="btn h-7 px-2.5 text-[10px]" onClick={() => respondToEventPrompt(event.id, "completion", "not_done")}>Not yet</button></>}</div></div>)}
           {busy && <div className="flex justify-start"><div className="inline-flex items-center gap-2 rounded-xl rounded-tl-sm border border-white/[0.05] bg-[#111216]/90 px-3.5 py-3 text-[11px] text-white/55"><AeviaArc size={18} state="thinking" />Thinking through your schedule…</div></div>}
         </div>
 
@@ -587,6 +623,7 @@ function PlanPreviewCard({ preview, tasks, onApply, onCancel }: {
   onCancel: () => void;
 }) {
   const unscheduledTasks = tasks.filter((task) => preview.unscheduled.includes(task.id));
+  const lateTasks = tasks.filter((task) => preview.late.includes(task.id));
   const plannedHours = Math.round(preview.blocks.reduce((sum, block) => sum + block.durationMinutes, 0) / 60 * 10) / 10;
   const hasChanges = preview.blocks.length > 0 || preview.replacedEvents.length > 0;
   return <div className="mt-4 overflow-hidden rounded-xl border border-[var(--gold)]/30 bg-[var(--surface)]" aria-live="polite">
@@ -613,10 +650,15 @@ function PlanPreviewCard({ preview, tasks, onApply, onCancel }: {
           </div>)}
         </div> : <p className="mt-1 text-[9px] text-fg-subtle">None.</p>}
       </section>
+      {lateTasks.length > 0 && <section className="rounded-lg border border-[#e6a07d]/20 bg-[#e6a07d]/5 p-2.5">
+        <p className="text-[10px] font-medium text-[#e6a07d]">Placed after the deadline ({lateTasks.length})</p>
+        <p className="mt-1 text-[9px] leading-4 text-fg-muted">These deadlines cannot be met, so the work is placed in the earliest available time after them:</p>
+        <p className="mt-1 text-[10px] text-fg">{lateTasks.map((task) => `${task.title} (${preview.lateMinutesByTask[task.id] ?? 0}m after deadline)`).join(", ")}</p>
+      </section>}
       {unscheduledTasks.length > 0 && <section className="rounded-lg border border-[#e6a07d]/20 bg-[#e6a07d]/5 p-2.5">
         <p className="text-[10px] font-medium text-[#e6a07d]">Still needs time ({unscheduledTasks.length})</p>
         <p className="mt-1 text-[9px] leading-4 text-fg-muted">No new blocks were found for these tasks this week:</p>
-        <p className="mt-1 text-[10px] text-fg">{unscheduledTasks.map((task) => task.title).join(", ")}</p>
+        <p className="mt-1 text-[10px] text-fg">{unscheduledTasks.map((task) => `${task.title} (${preview.unscheduledMinutesByTask[task.id] ?? 0}m unplaced)`).join(", ")}</p>
         {preview.keptEvents.length > 0 && <>
           <p className="mt-2 text-[9px] leading-4 text-fg-muted">Their existing blocks will stay:</p>
           <div className="mt-1 divide-y divide-[var(--border)] rounded-lg border border-[var(--border)]">

@@ -32,9 +32,9 @@ test("canonical host is apex everywhere", () => {
   }
 
   const sitemap = read("app/sitemap.ts");
-  assert.match(sitemap, /const b="https:\/\/aeviaplan\.com"/);
+  assert.match(sitemap, /const b = "https:\/\/aeviaplan\.com";/);
   // homepage loc is bare apex, exactly matching rendered canonical href
-  assert.match(sitemap, /\{url:b,changeFrequency:"weekly",priority:1\}/);
+  assert.match(sitemap, /\{ url: b, changeFrequency: "weekly", priority: 1/);
   assert.doesNotMatch(sitemap, /www\./);
 
   const robots = read("app/robots.ts");

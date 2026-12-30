@@ -16,6 +16,7 @@ import { planningWeekStart } from "@/lib/planner";
 import { useStore } from "@/lib/store";
 import { weekStart } from "@/lib/time";
 import { GoogleCalendarSyncControl } from "@/components/calendar/GoogleCalendarSyncControl";
+import { showToast } from "@/components/ui/Toast";
 
 const VIEW_LEVELS: CalendarView[] = ["month", "week", "day"];
 
@@ -160,7 +161,16 @@ export function CalendarHeader({
             onClick={() => {
               const activePlanningWeek = planningWeekStart(new Date());
               const targetWeek = ws < activePlanningWeek ? activePlanningWeek : ws;
-              planWeek(targetWeek.getTime());
+              const outcome = planWeek(targetWeek.getTime());
+              const unplaced = Object.values(outcome.unscheduledMinutesByTask).reduce((sum, m) => sum + m, 0);
+              const lateBy = Object.values(outcome.lateMinutesByTask).reduce((sum, m) => sum + m, 0);
+              if (unplaced > 0 || outcome.late.length > 0) {
+                showToast({ message: [
+                  `Replanned ${outcome.scheduledTaskCount} task${outcome.scheduledTaskCount === 1 ? "" : "s"}.`,
+                  unplaced > 0 ? `${unplaced}m still needs a slot (${outcome.unscheduled.length} task${outcome.unscheduled.length === 1 ? "" : "s"}).` : "",
+                  outcome.late.length > 0 ? `${outcome.late.length} task${outcome.late.length === 1 ? "" : "s"} placed after deadline (${lateBy}m late).` : "",
+                ].filter(Boolean).join(" ") });
+              }
               if (targetWeek.getTime() !== ws.getTime()) onAnchorChange(targetWeek);
               setPlanned(true);
               window.setTimeout(() => setPlanned(false), 1800);

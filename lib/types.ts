@@ -40,6 +40,12 @@ export type Task = {
   completedAt?: string;
   /** Idempotency link when a captured thought is converted into this task. */
   sourceDistractionId?: string;
+  /** Set on a completed recurring task: id of the spawned next occurrence. */
+  spawnedNextTaskId?: string;
+  /** Set on a task materialised from a commitment. */
+  commitmentId?: string;
+  /** ISO due date of the commitment occurrence this task materialises. */
+  commitmentOccurrence?: string;
   completed?: boolean;
   colorIndex?: number; // 1..6
 };
@@ -56,6 +62,13 @@ export type CalendarEvent = {
   /** Google Calendar event link, when this item is mirrored to/from Google. */
   googleEventId?: string;
   googleCalendarId?: string;
+  /** Google account this link belongs to; never copied to another account. */
+  googleAccountEmail?: string;
+  /** Hash of synced fields at last successful Google sync (dirty check). */
+  googleSyncedHash?: string;
+  googleUpdatedAt?: string;
+  /** Stable ICS identity (UID + occurrence) for re-import dedupe. */
+  icsUid?: string;
   title: string;
   /** ISO datetime for start */
   start: string;
@@ -63,6 +76,8 @@ export type CalendarEvent = {
   durationMinutes: number;
   /** Optional all-day marker for imported or manually-created calendar items. */
   allDay?: boolean;
+  /** Date-only all-day convention (YYYY-MM-DD); durationMinutes spans days. */
+  allDayDate?: string;
   /** Free items remain visible but do not reserve scheduling capacity. */
   availability?: "busy" | "free";
   /** External invitation response; declined items do not reserve scheduling capacity. */
@@ -139,6 +154,9 @@ export type Commitment = {
   project: ProjectKey;
   notes?: string;
   colorIndex?: number;
+  /** ISO due date of the latest occurrence materialised as a task, so a
+   * deleted materialised task is not resurrected on every load. */
+  lastMaterialisedOccurrence?: string;
 };
 
 export type InboxItem = {

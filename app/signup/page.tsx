@@ -32,7 +32,10 @@ import { isValidOtpCode } from "@/lib/otp-code";
 import { Turnstile, captchaConfigured } from "@/components/auth/Turnstile";
 import { prefersReducedMotion } from "@/components/ui/transitions";
 import { track } from "@/lib/analytics";
-import { makeIntent, readIntent, saveIntent } from "@/lib/intent";
+import { acceptanceRecord } from "@/components/auth/terms-acceptance";
+import { AcceptTermsGate } from "@/components/auth/AcceptTermsGate";
+import { bindIntentToUser, makeIntent, readIntent, saveIntent } from "@/lib/intent";
+import { aiFetch } from "@/lib/ai-busy";
 
 export default function SignUpPage() {
   const router = useRouter();
@@ -57,12 +60,13 @@ export default function SignUpPage() {
   const [success, setSuccess] = useState(false);
   const [captchaToken, setCaptchaToken] = useState("");
   const [captchaReset, setCaptchaReset] = useState(0);
+  const [acceptGate, setAcceptGate] = useState(false);
   const cooldown = useCooldown(45);
   const headingRef = useHeadingFocus(step);
   async function estimateIntent(value: string) {
     setEstimating(true);
     try {
-      const r = await fetch("/api/ai/estimate-task", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: value, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }) });
+      const r = await aiFetch("/api/ai/estimate-task", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: value, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }) });
       const data = await r.json();
       if (data && typeof data.durationMinutes === "number") { setEstimate(data); setEstimating(false); setStep("estimate"); return; }
     } catch { /* fallback below */ }
@@ -74,7 +78,35 @@ export default function SignUpPage() {
     if (params.email) setEmail((current) => current || params.email);
   }, [params.email]);
 
+  // Return from /auth/callback (Google / email link) with no recorded
+  // 18+/Terms acceptance: show the declaration gate instead of signup.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("acceptTerms") === "1") {
+      setAcceptGate(true);
+    }
+  }, []);
+
+  // The checkbox was just ticked in this flow; once a session exists,
+  // stamp the acceptance server-side into app_metadata (the only record
+  // trusted as proof). Fail-soft: if stamping is unavailable the user is
+  // re-gated at next sign-in rather than trapped here.
+  async function stampAcceptance() {
+    try {
+      await fetch("/api/account/terms-acceptance", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ accepted: true, age18: true }),
+      });
+    } catch { /* re-gated at next sign-in */ }
+  }
+
   async function finishSignup() {
+    // Bind the carried first-intent to this account so it can never
+    // prefill a different account on a shared browser (QA P1 #3).
+    try {
+      const { data } = await createClient().auth.getUser();
+      if (data.user?.id) bindIntentToUser(data.user.id);
+    } catch { /* onboarding claim still binds it */ }
     if (!prefersReducedMotion()) {
       setSuccess(true); // Arc legs extend and cover the screen
       await new Promise((resolve) => window.setTimeout(resolve, AUTH_SUCCESS_MS));
@@ -106,7 +138,12 @@ export default function SignUpPage() {
         password,
         options: {
           emailRedirectTo: `${window.location.origin}/auth/confirm?next=${encodeURIComponent(params.next === "/today" ? "/onboarding" : params.next)}`,
-          ...(readIntent() ? { data: { first_intent: readIntent() } } : {}),
+          data: {
+            ...(readIntent() ? { first_intent: readIntent() } : {}),
+            // 18+ declaration + Terms/Privacy acceptance, recorded with
+            // timestamp + version (checkbox above is required to submit).
+            terms_acceptance: acceptanceRecord("email"),
+          },
           ...(captchaToken ? { captchaToken } : {}),
         },
       });
@@ -120,6 +157,7 @@ export default function SignUpPage() {
         return;
       }
       if (data.session) {
+        await stampAcceptance();
         track("signup_completed", { method: "email" });
         setStatus("Welcome to Aevia");
         await finishSignup();
@@ -152,6 +190,7 @@ export default function SignUpPage() {
       }
       setCodeState("correct"); // digits fold into the gold checkmark
       if (!prefersReducedMotion()) await new Promise((resolve) => window.setTimeout(resolve, 680));
+      await stampAcceptance();
       track("signup_completed", { method: "email" });
       await finishSignup();
     } catch {
@@ -183,6 +222,10 @@ export default function SignUpPage() {
     } finally {
       setBusy(false);
     }
+  }
+
+  if (acceptGate) {
+    return <AcceptTermsGate next={params.next} />;
   }
 
   if (step === "code") {
@@ -269,7 +312,7 @@ export default function SignUpPage() {
       <div className="mt-8">
         {authConfigured ? (
           <>
-            <GoogleButton next={params.next === "/today" ? "/onboarding" : params.next} onError={setFormError} />
+            <GoogleButton next={params.next === "/today" ? "/onboarding" : params.next} onError={setFormError} termsNotice />
             <form className="flex flex-col gap-4" onSubmit={submit} aria-busy={busy} noValidate>
               <EmailField id="signup-email" value={email} onChange={setEmail} error={emailError} />
               <PasswordField
@@ -304,7 +347,7 @@ export default function SignUpPage() {
               <Turnstile onToken={setCaptchaToken} resetSignal={captchaReset} />
               <FormError message={formError} />
               <PrimaryButton busy={busy} busyLabel={success ? "Welcome to Aevia" : "Creating account…"} className="mt-2">Create free account</PrimaryButton>
-              <p className="text-center text-[12px] leading-[18px] text-fg-muted">Students get their first semester free. No card needed.</p>
+              <p className="text-center text-[12px] leading-[18px] text-fg-muted">Students get their first month free. No card needed.</p>
               <p className="text-center text-[12px] leading-[18px] text-fg-muted">Your plan stays private. Calendar access is only asked when you connect it.</p>
             </form>
           </>

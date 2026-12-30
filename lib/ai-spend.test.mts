@@ -6,6 +6,7 @@ import {
   estimateCostMicroEur,
   monthlyCeilingEur,
   recordAiSpend,
+  reserveAiSpend,
   type SpendAlert,
 } from "./ai-spend.ts";
 import { createMemoryCounterStore } from "./shared-rate-limit.ts";
@@ -81,4 +82,69 @@ test("recordAiSpend fires each threshold alert once per month", async () => {
     now: NOW, store, alert,
   });
   assert.equal(alerts.length, 1);
+});
+
+test("recordAiSpend alert fires when a reserved text call crosses a threshold", async () => {
+  delete process.env.AI_MONTHLY_SPEND_CEILING_EUR;
+  delete process.env.AI_DAILY_SPEND_CEILING_EUR;
+  const store = createMemoryCounterStore(() => NOW.getTime());
+  const alerts: SpendAlert[] = [];
+  // €24.995 already spent; a normal reserved text call (reserve €0.01,
+  // actual ~€0.0057) crosses the 50% line (€25). Regression: previous
+  // spend was computed as total-minus-delta, adding the reservation back
+  // in, so the alert never fired on reserved calls.
+  await store.increment("aevia:ai:spend:month:2026-12", 24_995_000, 3600);
+  const reserve = await reserveAiSpend({ now: NOW, store });
+  assert.equal(reserve.allowed, true);
+  const recorded = await recordAiSpend({
+    model: "openai/gpt-oss-120b", route: "interpret-task",
+    inputTokens: 10_000, outputTokens: 4_000,
+    now: NOW, store, alert: (a) => { alerts.push(a); },
+    reservedMicroEur: reserve.allowed ? reserve.reserveMicro : 0,
+  });
+  assert.ok(recorded && recorded.monthSpentEur >= 25);
+  assert.deepEqual(recorded?.thresholdsCrossed, [50]);
+  assert.equal(alerts.length, 1);
+  assert.equal(alerts[0].thresholdPercent, 50);
+});
+
+test("anon sub-ceiling stops rotating-IP burn inside the global €50", async () => {
+  delete process.env.AI_ANON_DAILY_SPEND_CEILING_EUR;
+  delete process.env.AI_ANON_MONTHLY_SPEND_CEILING_EUR;
+  const store = createMemoryCounterStore(() => NOW.getTime());
+  // Anon day slice (€2 default) already spent; global day/month are empty.
+  await store.increment("aevia:ai:spend:anon:day:2026-12-27", 2_000_000, 3600);
+  const anon = await reserveAiSpend({ scope: "anon", now: NOW, store });
+  assert.equal(anon.allowed, false);
+  if (!anon.allowed) assert.equal(anon.scope, "anon_day");
+  // Denied anon never touched global counters; account spend still works.
+  assert.equal(await store.get("aevia:ai:spend:month:2026-12"), null);
+  const account = await reserveAiSpend({ now: NOW, store });
+  assert.equal(account.allowed, true);
+});
+
+test("anon reserve/record/release settle anon and global counters together", async () => {
+  const { releaseAiSpendReserve } = await import("./ai-spend.ts");
+  const store = createMemoryCounterStore(() => NOW.getTime());
+  const reserve = await reserveAiSpend({ scope: "anon", now: NOW, store });
+  assert.equal(reserve.allowed, true);
+  if (!reserve.allowed) return;
+  await recordAiSpend({
+    model: "openai/gpt-oss-120b", route: "estimate-task",
+    inputTokens: 1000, outputTokens: 200, now: NOW, store,
+    reservedMicroEur: reserve.reserveMicro, scope: "anon",
+    alert: () => {},
+  });
+  const anonMonth = await store.get("aevia:ai:spend:anon:month:2026-12");
+  const globalMonth = await store.get("aevia:ai:spend:month:2026-12");
+  assert.ok(anonMonth !== null && anonMonth > 0 && anonMonth < reserve.reserveMicro);
+  assert.equal(anonMonth, globalMonth);
+
+  const store2 = createMemoryCounterStore(() => NOW.getTime());
+  const reserve2 = await reserveAiSpend({ scope: "anon", now: NOW, store: store2 });
+  assert.equal(reserve2.allowed, true);
+  if (!reserve2.allowed) return;
+  await releaseAiSpendReserve(reserve2.reserveMicro, { now: NOW, store: store2, scope: "anon" });
+  assert.equal(await store2.get("aevia:ai:spend:anon:month:2026-12"), 0);
+  assert.equal(await store2.get("aevia:ai:spend:month:2026-12"), 0);
 });

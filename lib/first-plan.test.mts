@@ -87,3 +87,32 @@ test("evening signup: no slot today redistributes over remaining days", () => {
   assert.equal(balanced.daysUsed, 3);
   assert.ok(balanced.blocks.every((b) => new Date(b.start).getDay() >= 3));
 });
+
+// P0 #1 regression: buildPlan placed blocks Mon/Tue (already past) when run
+// mid-week. Wednesday run must only place Wed-from-now onward.
+test("Wednesday current-week run never places blocks in the past", () => {
+  const wednesday = new Date(2026, 11, 30, 10, 0); // Wed 30 Dec 2026 10:00 local
+  assert.equal(wednesday.getDay(), 3);
+  const plan = buildPlan([task(300)], [], prefs, wednesday, planningWeekStart(wednesday));
+  assert.ok(plan.blocks.length > 0);
+  assert.equal(plan.blocks.reduce((s, b) => s + b.durationMinutes, 0), 300);
+  assert.deepEqual(plan.unscheduled, []);
+  for (const b of plan.blocks) {
+    const start = new Date(b.start);
+    assert.ok(start >= wednesday, `block in the past: ${b.start}`);
+    assert.ok(start.getDay() >= 3 && start.getDay() <= 5, `block before Wednesday: ${b.start}`);
+  }
+});
+test("Friday-evening run reports unscheduled instead of backfilling the week", () => {
+  const friday = new Date(2027, 0, 8, 17, 30); // window ends 18:00
+  const plan = buildPlan([task(120)], [], prefs, friday, planningWeekStart(friday));
+  assert.deepEqual(plan.blocks, []);
+  assert.deepEqual(plan.unscheduled, ["t1"]);
+});
+test("past targetWeek places nothing (recovery/AI rangeStart guard)", () => {
+  const wednesday = new Date(2026, 11, 30, 10, 0);
+  const lastWeek = new Date(2026, 11, 21, 9, 0); // Monday of previous week
+  const plan = buildPlan([task(60)], [], prefs, wednesday, lastWeek);
+  assert.deepEqual(plan.blocks, []);
+  assert.deepEqual(plan.unscheduled, ["t1"]);
+});
