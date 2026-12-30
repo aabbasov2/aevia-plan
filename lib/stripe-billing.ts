@@ -95,7 +95,7 @@ export function checkoutParams(
     // EU consumer withdrawal: express request to start immediately +
     // acknowledgement of proportionate payment, shown at Checkout submit.
     "custom_text[submit][message]":
-      "By paying you ask Aevia to start immediately. You may withdraw within 14 days on the Membership page; we refund the unused part (proportionate payment for days used)." +
+      "By paying you ask Aevia to start immediately. You may withdraw within 14 days on the Membership page: withdraw within the first 24 hours and we refund the full amount paid; after that we refund the unused part (proportionate payment for days used)." +
       // LAUNCH30 is Plus-only; surface its terms at the payment moment.
       (isPlus ? " LAUNCH30 terms: aeviaplan.com/terms#launch30." : ""),
     "metadata[withdrawal_acknowledged]": "true",
@@ -276,9 +276,20 @@ export function billingPeriodDays(
   return plan === "student" ? 182 : 365;
 }
 
+/** Withdrawals inside this window after payment refund in full. */
+export const FULL_REFUND_WINDOW_MS = 24 * 60 * 60 * 1000;
+
 /**
- * Proportionate refund in cents: total minus days used / period days.
- * Express immediate start => consumer pays for service already supplied.
+ * Withdrawal refund in cents (Aziz ruling 2026-12-30, after the live
+ * €6.30-paid / €6.10-refunded test): withdrawal within the first 24
+ * hours of the paid period refunds the FULL amount paid — no day is
+ * charged for a same-day change of mind. After the first 24 hours the
+ * proportionate maths applies unchanged: total minus days used /
+ * period days, with each started day counting as a day used (day-ceil
+ * kept deliberately — Aziz ruled only on the same-day case). Express
+ * immediate start => consumer pays for service already supplied.
+ * Applies to every plan that shares this helper (Plus monthly/yearly
+ * and the Student one-time semester payment alike).
  */
 export function proportionateRefundCents(
   totalCents: number,
@@ -287,6 +298,7 @@ export function proportionateRefundCents(
   now = new Date(),
 ): number {
   const usedMs = Math.max(0, now.getTime() - Date.parse(paidAtIso));
+  if (usedMs < FULL_REFUND_WINDOW_MS) return totalCents;
   const usedDays = Math.ceil(usedMs / (24 * 60 * 60 * 1000));
   const fraction = Math.min(1, usedDays / periodDays);
   return Math.max(0, Math.round(totalCents * (1 - fraction)));

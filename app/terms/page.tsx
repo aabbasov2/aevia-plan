@@ -41,7 +41,7 @@ export default function TermsPage() {
       </LegalSection>
       <LegalSection title="14-day withdrawal">
         <p>At checkout you expressly request that your paid plan starts immediately and acknowledge these withdrawal terms. As a consumer you may withdraw from a paid plan within 14 days of payment, without giving a reason, using the Withdraw button on the Membership page or by emailing <a className="text-gold underline" href="mailto:hello@aeviaplan.com">hello@aeviaplan.com</a>.</p>
-        <p>Withdrawal ends the paid plan immediately. Aevia refunds the unused part of the amount you actually paid, to your original payment method, with proportionate payment for the part already supplied: each started day counts as a day used, measured against the paid period. After the 14-day window, cancellation (above) is the route and does not refund the current period.</p>
+        <p>Withdrawal ends the paid plan immediately. If you withdraw within the first 24 hours after payment, Aevia refunds the full amount you actually paid. After the first 24 hours, Aevia refunds the unused part of the amount you actually paid, to your original payment method, with proportionate payment for the part already supplied: each started day counts as a day used, measured against the paid period. After the 14-day window, cancellation (above) is the route and does not refund the current period.</p>
       </LegalSection>
       <LegalSection title="LAUNCH30 promotion" id="launch30">
         <p>{LAUNCH30_SHORT_LINE}</p>

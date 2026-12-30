@@ -170,6 +170,58 @@ test("withdrawal window is 14 days and refund is proportionate", () => {
   assert.match(plus["custom_text[submit][message]"], /withdraw within 14 days/);
 });
 
+test("withdrawal within the first 24 hours refunds in full; after 24h day-ceil proportion applies", () => {
+  // The live case that prompted the ruling (Aziz, 2026-12-30): paid
+  // €6.30 at 15:17 EET, withdrew ~2h later, got €6.10 under day-ceil.
+  // Same-day withdrawal must now refund the full amount paid.
+  const livePaid = "2026-12-30T13:17:00Z"; // 15:17 EET
+  const plus2h = new Date("2026-12-30T15:17:00Z");
+  assert.equal(proportionateRefundCents(630, livePaid, 31, plus2h), 630);
+  assert.deepEqual(
+    planWithdrawalRefund({
+      paymentIntentId: "pi_live", amountReceivedCents: 630, lastPaidAtIso: livePaid,
+      plan: "plus", periodStartIso: livePaid, periodEndIso: "2027-01-30T13:17:00Z", now: plus2h,
+    }),
+    { ok: true, refundCents: 630, totalCents: 630 },
+  );
+  // +2h is full for every plan/interval sharing the helper.
+  const paid = "2026-12-29T12:00:00Z";
+  const at2h = new Date("2026-12-29T14:00:00Z");
+  assert.equal(proportionateRefundCents(900, paid, 30, at2h), 900); // Plus monthly
+  assert.equal(proportionateRefundCents(8400, paid, 365, at2h), 8400); // Plus yearly
+  assert.equal(proportionateRefundCents(2400, paid, 182, at2h), 2400); // Student semester
+  // Just inside the window is still full; exactly 24h is the first
+  // proportionate instant (1 started day used).
+  assert.equal(proportionateRefundCents(900, paid, 30, new Date("2026-12-30T11:59:00Z")), 900);
+  assert.equal(proportionateRefundCents(900, paid, 30, new Date("2026-12-30T12:00:00Z")), 870);
+  // +25h: 2 started days used, existing day-ceil proportion unchanged.
+  const at25h = new Date("2026-12-30T13:00:00Z");
+  assert.equal(proportionateRefundCents(900, paid, 30, at25h), 840);
+  assert.equal(proportionateRefundCents(8400, paid, 365, at25h), 8354);
+  assert.equal(proportionateRefundCents(2400, paid, 182, at25h), 2374);
+  assert.equal(
+    (planWithdrawalRefund({
+      paymentIntentId: "pi_1", amountReceivedCents: 900, lastPaidAtIso: paid,
+      plan: "plus", periodStartIso: paid, periodEndIso: "2027-01-28T12:00:00Z", now: at25h,
+    }) as { refundCents: number }).refundCents,
+    840,
+  );
+  assert.equal(
+    (planWithdrawalRefund({
+      paymentIntentId: "pi_1", amountReceivedCents: 8400, lastPaidAtIso: paid,
+      plan: "plus", periodStartIso: paid, periodEndIso: "2027-12-29T12:00:00Z", now: at25h,
+    }) as { refundCents: number }).refundCents,
+    8354,
+  );
+  assert.equal(
+    (planWithdrawalRefund({
+      paymentIntentId: "pi_s", amountReceivedCents: 2400, lastPaidAtIso: paid,
+      plan: "student", now: at25h,
+    }) as { refundCents: number }).refundCents,
+    2374,
+  );
+});
+
 test("student paid semester clamps month-end instead of rolling into March", () => {
   assert.equal(studentPeriodEnd(new Date("2026-08-31T12:00:00Z")).toISOString(), "2027-02-28T12:00:00.000Z");
   assert.equal(studentPeriodEnd(new Date("2026-08-29T12:00:00Z")).toISOString(), "2027-02-28T12:00:00.000Z");
