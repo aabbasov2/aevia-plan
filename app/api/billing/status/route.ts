@@ -4,7 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { stripeTestConfig } from "@/lib/stripe-billing";
 import { membershipState, usageSummary } from "@/lib/membership";
 import { readAiUsageTotals } from "@/lib/analytics-server";
-import { counterStore } from "@/lib/shared-rate-limit";
+import { defaultAiCounterStore } from "@/lib/ai-counter-store";
 import { storedStudentEmailStillQualifies } from "@/lib/student-verification";
 
 export async function GET(request: Request) {
@@ -38,17 +38,15 @@ export async function GET(request: Request) {
   let aiUsed: number | null = null; let dailyUsed: number | null = null;
   // Durable ledger first: ai_usage_counters is written on every billed
   // AI call (lib/ai-provider.ts -> record_ai_usage) and survives instance
-  // churn. The quota counter store is per-instance memory whenever
-  // Upstash is unconfigured, so reading it here showed 0 used after
-  // real AI calls served by another instance (Aziz live test 30 Dec).
-  // The counter store remains the fallback when the ledger is
-  // unavailable (no service-role key / read failure).
+  // churn. The enforcement counter store (Supabase DB store, migration
+  // 202612300008) is likewise global now; it remains the fallback when
+  // the ledger is unavailable (no service-role key / read failure).
   const ledger = await readAiUsageTotals(guard.userId!, now);
   if (ledger) {
     aiUsed = ledger.monthUnits; dailyUsed = ledger.dayUnits;
   } else {
     try {
-      const store = counterStore();
+      const store = defaultAiCounterStore();
       [aiUsed, dailyUsed] = await Promise.all([
         store.get(`aevia:ai:quota:month:${guard.userId}:${now.toISOString().slice(0,7)}`),
         store.get(`aevia:ai:quota:day:${guard.userId}:${now.toISOString().slice(0,10)}`),

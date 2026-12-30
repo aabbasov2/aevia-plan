@@ -1,4 +1,5 @@
-import { counterStore, type CounterStore } from "./shared-rate-limit.ts";
+import { type CounterStore } from "./shared-rate-limit.ts";
+import { defaultAiCounterStore } from "./ai-counter-store.ts";
 
 // Global AI spend ceiling + cost recording (Patch 4). Amounts are integer
 // micro-EUR (€1 = 1,000,000) in shared counters so increments stay atomic.
@@ -130,7 +131,7 @@ export async function checkAiSpendCeiling(
   options: { now?: Date; store?: CounterStore } = {},
 ): Promise<SpendCeilingResult> {
   const now = options.now ?? new Date();
-  const store = options.store ?? counterStore();
+  const store = options.store ?? defaultAiCounterStore();
   const ceilingEur = monthlyCeilingEur();
   const dailyEur = dailyCeilingEur();
   const [monthMicro, dayMicro] = await Promise.all([
@@ -209,7 +210,7 @@ export function spendReserveMicroEur(weight = 1) {
  */
 export async function reserveAiSpend(input: { weight?: number; now?: Date; store?: CounterStore; scope?: AiSpendScope }) {
   const now = input.now ?? new Date();
-  const store = input.store ?? counterStore();
+  const store = input.store ?? defaultAiCounterStore();
   const reserveMicro = spendReserveMicroEur(input.weight);
   const ceilingEur = monthlyCeilingEur();
   const dailyEur = dailyCeilingEur();
@@ -257,7 +258,7 @@ export async function reserveAiSpend(input: { weight?: number; now?: Date; store
 
 export async function releaseAiSpendReserve(reserveMicro: number, options: { now?: Date; store?: CounterStore; scope?: AiSpendScope } = {}) {
   const now = options.now ?? new Date();
-  const store = options.store ?? counterStore();
+  const store = options.store ?? defaultAiCounterStore();
   await store.decrement(monthKey(now), reserveMicro);
   await store.decrement(dayKey(now), reserveMicro);
   if (options.scope === "anon") {
@@ -281,7 +282,7 @@ export async function recordAiSpend(input: {
   scope?: AiSpendScope;
 }) {
   const now = input.now ?? new Date();
-  const store = input.store ?? counterStore();
+  const store = input.store ?? defaultAiCounterStore();
   const costMicroEur = estimateCostMicroEur(
     input.model,
     input.inputTokens ?? 0,

@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { PLANS, type PlanId } from "./billing.ts";
 import { releaseAiSpendReserve, reserveAiSpend } from "./ai-spend.ts";
-import { counterStore, type CounterStore } from "./shared-rate-limit.ts";
+import { type CounterStore } from "./shared-rate-limit.ts";
+import { defaultAiCounterStore } from "./ai-counter-store.ts";
 
 /**
  * Server-side idempotency store key for one AI request (wave-3, QA AI
@@ -30,8 +31,9 @@ export function scopedAiIdempotencyKey(
 
 // Tier AI quota (Patch 4): monthly cap + daily fair-use sub-cap per plan
 // (Free 15/5, Student 150/20, Plus 300/30), vision weight 3, shared-store
-// counters (Upstash; memory fallback when unconfigured), reserve-then-
-// refund so provider errors don't consume allowance.
+// counters (Supabase DB store via lib/ai-counter-store.ts, migration
+// 202612300008; Upstash when configured; memory fallback when neither
+// is), reserve-then-refund so provider errors don't consume allowance.
 //
 // Periods are UTC calendar month/day. The spec's billing-anniversary month
 // needs a billing start date per user, which does not exist until checkout
@@ -124,7 +126,7 @@ export async function reserveAiCall(input: {
   store?: CounterStore;
 }): Promise<AiReservation> {
   const now = input.now ?? new Date();
-  const store = input.store ?? counterStore();
+  const store = input.store ?? defaultAiCounterStore();
   const weight = Math.max(1, Math.floor(input.weight ?? 1));
   const plan = PLANS[input.plan];
   const monthReset = nextMonthStart(now);
@@ -134,13 +136,16 @@ export async function reserveAiCall(input: {
   const monthTtl = Math.ceil((monthReset.getTime() - now.getTime()) / 1000) + 3600;
   const dayTtl = Math.ceil((dayReset.getTime() - now.getTime()) / 1000) + 3600;
 
-  // Fail closed in production without the shared store: per-instance
+  // Fail closed in production without a shared store: per-instance
   // memory counters multiply every cap (quota, ceiling, idempotency)
-  // by instance count. Local/dev keeps the memory fallback.
-  // Emergency opt-out (30 Dec 2026): if Upstash is not yet provisioned,
-  // AI_ALLOW_MEMORY_COUNTERS=true restores AI on per-instance counters
-  // instead of taking every AI route down. Caps still apply per
-  // instance; remove the flag once Upstash is configured.
+  // by instance count. Local/dev keeps the memory fallback. The
+  // Supabase DB store (migration 202612300008) is shared, so this gate
+  // passes whenever it or Upstash is configured.
+  // Emergency opt-out (30 Dec 2026, memory bridge): if no shared store
+  // is provisioned, AI_ALLOW_MEMORY_COUNTERS=true restores AI on
+  // per-instance counters instead of taking every AI route down. Caps
+  // still apply per instance; remove the flag once a shared store
+  // (DB or Upstash) is live — it is a bridge, not a mode.
   if (
     process.env.NODE_ENV === "production" &&
     !store.shared &&
@@ -322,7 +327,7 @@ export async function reserveAnonAiAttempt(input: {
   store?: CounterStore;
 }): Promise<AnonAiReservation> {
   const now = input.now ?? new Date();
-  const store = input.store ?? counterStore();
+  const store = input.store ?? defaultAiCounterStore();
   const shared = store.shared;
   const limit = Math.max(1, Math.floor(input.limit ?? 3));
   const day = now.toISOString().slice(0, 10);

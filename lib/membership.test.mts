@@ -19,3 +19,23 @@ test("withdraw errors surface next to the withdraw control, not only at page top
   const alertAt=page.indexOf("withdrawMsg&&",rowAt);
   assert.ok(rowAt>0&&alertAt>rowAt,"withdraw alert must render within the withdraw row, below its title");
 });
+
+test("unticked 'Start immediately' acknowledgement explains itself at the gated buttons (live 2026-12-30)",()=>{
+  const page=readFileSync(new URL("../components/membership/MembershipPage.tsx",import.meta.url),"utf8");
+  // The hint copy exists and is wired to scroll to + focus the acknowledgement checkbox.
+  assert.match(page,/Tick “Start immediately” to continue/);
+  assert.match(page,/id="start-immediately-ack"/);
+  assert.match(page,/getElementById\("start-immediately-ack"\)/);
+  // The hint renders next to BOTH ack-gated checkout buttons (Plus upgrade, Student pay)…
+  const hints=page.match(/<AckHint show=\{enabled&&!ack\}\/>/g)??[];
+  assert.ok(hints.length>=2,"AckHint must render beside both the Plus and Student checkout buttons");
+  const plusAt=page.indexOf("Upgrade to Plus");
+  const studentAt=page.indexOf("Pay €24 semester");
+  const hintAfterPlus=page.indexOf("<AckHint",plusAt);
+  const hintAfterStudent=page.indexOf("<AckHint",studentAt);
+  assert.ok(plusAt>0&&hintAfterPlus>plusAt,"hint must follow the Upgrade button");
+  assert.ok(studentAt>0&&hintAfterStudent>studentAt,"hint must follow the Student pay button");
+  // …and only while the box is unticked: the hint's own show gate and the legal text stay intact.
+  assert.match(page,/function AckHint\(\{show\}/);
+  assert.match(page,/Start immediately\. I understand I may withdraw within 14 days/);
+});

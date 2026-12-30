@@ -32,7 +32,7 @@ test("ledger totals are zero (not null) when the user has no rows", () => {
 test("billing status route reads the durable ledger before the counter store", () => {
   const route = readFileSync(new URL("../app/api/billing/status/route.ts", import.meta.url), "utf8");
   const ledgerAt = route.indexOf("readAiUsageTotals");
-  const storeAt = route.indexOf("counterStore()");
+  const storeAt = route.indexOf("defaultAiCounterStore()");
   assert.ok(ledgerAt > -1, "status route must read ai_usage_counters totals");
   assert.ok(storeAt > ledgerAt, "counter store is only the fallback after the ledger read");
 });
