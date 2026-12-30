@@ -137,7 +137,15 @@ export async function reserveAiCall(input: {
   // Fail closed in production without the shared store: per-instance
   // memory counters multiply every cap (quota, ceiling, idempotency)
   // by instance count. Local/dev keeps the memory fallback.
-  if (process.env.NODE_ENV === "production" && !store.shared) return UNAVAILABLE;
+  // Emergency opt-out (30 Dec 2026): if Upstash is not yet provisioned,
+  // AI_ALLOW_MEMORY_COUNTERS=true restores AI on per-instance counters
+  // instead of taking every AI route down. Caps still apply per
+  // instance; remove the flag once Upstash is configured.
+  if (
+    process.env.NODE_ENV === "production" &&
+    !store.shared &&
+    process.env.AI_ALLOW_MEMORY_COUNTERS !== "true"
+  ) return UNAVAILABLE;
 
   try {
     const spend = await reserveAiSpend({ weight, now, store });

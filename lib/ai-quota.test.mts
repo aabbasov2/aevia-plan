@@ -263,3 +263,25 @@ test("anon: success without release keeps the quota unit (no free retries)", asy
   for (let i = 0; i < 3; i += 1) assert.equal((await anon(store)).allowed, true);
   assert.equal((await anon(store)).allowed, false);
 });
+
+test("production without shared store fails closed unless AI_ALLOW_MEMORY_COUNTERS=true", async () => {
+  const prevEnv = process.env.NODE_ENV;
+  const prevFlag = process.env.AI_ALLOW_MEMORY_COUNTERS;
+  try {
+    process.env.NODE_ENV = "production";
+    delete process.env.AI_ALLOW_MEMORY_COUNTERS;
+    const store = createMemoryCounterStore(() => DAY1.getTime());
+    assert.equal(store.shared, false);
+    const blocked = await reserve(store);
+    assert.equal(blocked.allowed, false);
+    if (!blocked.allowed) assert.equal(blocked.status, 503);
+
+    process.env.AI_ALLOW_MEMORY_COUNTERS = "true";
+    const store2 = createMemoryCounterStore(() => DAY1.getTime());
+    const allowed = await reserve(store2);
+    assert.equal(allowed.allowed, true);
+  } finally {
+    if (prevEnv === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = prevEnv;
+    if (prevFlag === undefined) delete process.env.AI_ALLOW_MEMORY_COUNTERS; else process.env.AI_ALLOW_MEMORY_COUNTERS = prevFlag;
+  }
+});
