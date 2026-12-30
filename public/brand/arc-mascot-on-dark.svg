@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160" fill="none">
+  <!-- Arc mascot — for charcoal surfaces: same geometry as arc-mascot-40px.svg, light gold #E3C878 for contrast on #1C1917. -->
+  <path d="M 34 128 A 86 86 0 0 1 206 128" stroke="#E3C878" stroke-width="24" stroke-linecap="round"/>
+  <circle cx="120" cy="112" r="15" fill="#E3C878"/>
+</svg>

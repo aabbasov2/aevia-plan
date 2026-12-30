@@ -37,6 +37,6 @@ export default function TrialPage() {
       <Link href="/signup?next=/onboarding" className="btn btn-gold h-12 px-5" onClick={()=>{const i=makeIntent(task,"trial",{durationMinutes:plan.totalMinutes,sessionMinutes:plan.sessionMinutes}); if(i) saveIntent(i);}}>Keep this plan — create account</Link>
       <Link href="/signin" className="btn h-12 px-5">I already have an account</Link>
     </div>
-    <p className="mt-4 text-[12px] text-fg-subtle">Free includes 15 AI actions a month. Students: first month free, never auto-charged. Plus is paid from day one — there is no Plus trial.</p>
+    <p className="mt-4 text-[12px] text-fg-subtle">Free includes 15 AI planning actions a month. Students: first month free, never auto-charged. Plus is paid from day one — there is no Plus trial.</p>
   </main>;
 }

@@ -26,16 +26,16 @@ type Plan = "free" | "student" | "plus";
 // Free goes straight to Today. There is no Plus trial (Aziz, 30 Dec 2026).
 const PLAN_NEXT: Record<Plan, { href: string; label: string; note: string }> = {
   free: { href: "/today", label: "Continue free",
-    note: "You start on Free with 15 AI actions/month. You can upgrade anytime in Membership — Plus has no trial and is paid from day one." },
+    note: "You start on Free with 15 AI planning actions a month. You can upgrade anytime in Membership — Plus has no trial and is paid from day one." },
   student: { href: "/membership?plan=student#uni-email", label: "Continue to Membership — verify student status",
     note: "Nothing is charged here and no student entitlement starts yet: you stay on Free until you verify your university email in Membership. After verification your first student month is free, then €24/semester, never auto-charged." },
   plus: { href: "/membership?plan=plus", label: "Continue to Membership — upgrade to Plus",
     note: "Nothing is charged here and Plus does not start yet: you stay on Free until you complete checkout in Membership. Plus is €9/month or €84/year, paid from day one — there is no Plus trial." },
 };
 const plans: { id: Plan; name: string; price: string; note: string }[] = [
-  { id: "free", name: "Free", price: "€0", note: "Core planning, 15 AI actions/month." },
-  { id: "student", name: "Student", price: "First month free", note: "Then €24/semester, never auto-charged. 150 AI actions/month. University email yearly." },
-  { id: "plus", name: "Plus", price: "€9/month or €84/year", note: "Yearly is €7/month billed yearly (save €24). 300 fair-use AI actions/month." },
+  { id: "free", name: "Free", price: "€0", note: "Core planning, 15 AI planning actions a month." },
+  { id: "student", name: "Student", price: "First month free", note: "Then €24/semester, never auto-charged. 150 AI planning actions a month. University email yearly." },
+  { id: "plus", name: "Plus", price: "€9/month or €84/year", note: "Yearly is €7/month billed yearly (save €24). 300 fair-use AI planning actions a month." },
 ];
 // Draft persistence lives in lib/onboarding-draft.ts: user-bound key,
 // save gated on restore finishing (the old save-on-mount wiped the draft
@@ -418,7 +418,7 @@ export default function OnboardingPage() {
       {preview && preview.unscheduledMinutes > 0 && preview.blocks.length > 0 && <p className="mt-3 text-sm text-gold">{preview.unscheduledMinutes} minutes still needs time — it stays on the task, visible in Calendar, not hidden.</p>}
       <button className="btn btn-gold mt-8" onClick={() => applyPlan(false)}>Apply {preview?.label.toLowerCase()} plan</button>{" "}
       <button className="btn mt-8" onClick={() => setStep(0)}>Adjust</button></section>}
-    {step === 2 && <section className="mx-auto mt-8 max-w-3xl"><h1 className="text-[32px] font-light">Choose your plan</h1><p className="mt-3 text-fg-muted">Free includes 15 AI actions a month. Students: first month free, then €24/semester, never auto-charged. Plus is €9/month or €84/year, paid from day one — there is no Plus trial.</p><p role="status" className="mt-3 rounded-xl bg-[var(--surface)] p-4 text-sm">{placed}</p>
+    {step === 2 && <section className="mx-auto mt-8 max-w-3xl"><h1 className="text-[32px] font-light">Choose your plan</h1><p className="mt-3 text-fg-muted">Free includes 15 AI planning actions a month. Students: first month free, then €24/semester, never auto-charged. Plus is €9/month or €84/year, paid from day one — there is no Plus trial.</p><p role="status" className="mt-3 rounded-xl bg-[var(--surface)] p-4 text-sm">{placed}</p>
       <div className="mt-6 grid gap-3 sm:grid-cols-3">{plans.map((p) => <button key={p.id} aria-pressed={plan === p.id} onClick={() => setPlan(p.id)} className={`rounded-2xl border p-5 text-left ${plan === p.id ? "border-[var(--gold)]" : "border-[var(--border)]"}`}><b>{p.name}</b><p className="mt-2 text-gold">{p.price}</p><p className="mt-2 text-sm text-fg-muted">{p.note}</p></button>)}</div>
       <p role="status" className="mt-4 text-sm text-fg-muted">{PLAN_NEXT[plan].note}</p>
       <div className="mt-8 flex flex-wrap items-center gap-3">

@@ -3,6 +3,7 @@ import { requireApiUser } from "@/lib/api-guard";
 import { createClient } from "@/lib/supabase/server";
 import { stripeTestConfig } from "@/lib/stripe-billing";
 import { membershipState, usageSummary } from "@/lib/membership";
+import { readAiUsageTotals } from "@/lib/analytics-server";
 import { counterStore } from "@/lib/shared-rate-limit";
 import { storedStudentEmailStillQualifies } from "@/lib/student-verification";
 
@@ -35,14 +36,26 @@ export async function GET(request: Request) {
   const now = new Date();
   const state = membershipState({ billingPlan: billing?.plan, billingStatus: billing?.status, currentPeriodStart: billing?.current_period_start, currentPeriodEnd: billing?.current_period_end, lastPaidAt: billing?.last_paid_at, studentVerified: student?.status === "verified", studentExpiresAt: student?.expires_at, studentFreeUntil: student?.free_semester_ends_at, billingMode: (billingRaw as { billing_mode?: string | null } | null)?.billing_mode, expectedBillingMode: expectedMode, studentDomainValid: storedStudentEmailStillQualifies(student?.university_email) }, now);
   let aiUsed: number | null = null; let dailyUsed: number | null = null;
-  try {
-    const store = counterStore();
-    [aiUsed, dailyUsed] = await Promise.all([
-      store.get(`aevia:ai:quota:month:${guard.userId}:${now.toISOString().slice(0,7)}`),
-      store.get(`aevia:ai:quota:day:${guard.userId}:${now.toISOString().slice(0,10)}`),
-    ]);
-    aiUsed ??= 0; dailyUsed ??= 0;
-  } catch { aiUsed = null; dailyUsed = null; }
+  // Durable ledger first: ai_usage_counters is written on every billed
+  // AI call (lib/groq.ts -> record_ai_usage) and survives instance
+  // churn. The quota counter store is per-instance memory whenever
+  // Upstash is unconfigured, so reading it here showed 0 used after
+  // real AI calls served by another instance (Aziz live test 30 Dec).
+  // The counter store remains the fallback when the ledger is
+  // unavailable (no service-role key / read failure).
+  const ledger = await readAiUsageTotals(guard.userId!, now);
+  if (ledger) {
+    aiUsed = ledger.monthUnits; dailyUsed = ledger.dayUnits;
+  } else {
+    try {
+      const store = counterStore();
+      [aiUsed, dailyUsed] = await Promise.all([
+        store.get(`aevia:ai:quota:month:${guard.userId}:${now.toISOString().slice(0,7)}`),
+        store.get(`aevia:ai:quota:day:${guard.userId}:${now.toISOString().slice(0,10)}`),
+      ]);
+      aiUsed ??= 0; dailyUsed ??= 0;
+    } catch { aiUsed = null; dailyUsed = null; }
+  }
   return NextResponse.json({
     billingEnabled: Boolean(config), billingMode: config?.mode ?? null, testModeEnabled: config?.mode === "test", billingModeMismatch: modeMismatch, plusMonthlyEnabled: Boolean(config?.pricePlusMonthly),
     plan: billing?.plan ?? "free", effectivePlan: state.effectivePlan, planName: state.planName,

@@ -6,7 +6,7 @@ test("primary nav is Today, Plan, Aevia AI, Focus only",()=>{
  for(const label of ["Today","Plan","Aevia AI","Focus","Library"]) assert.match(sidebar,new RegExp(`label="${label}"|>${label}<`),label);
  // Secondary destinations are not permanent rail/mobile items.
  assert.doesNotMatch(sidebar,/SidebarItem[^>]*href="\/(tasks|calendar|inbox|thoughts|projects|commitments|focus-world|membership)"/);
- assert.match(sidebar,/grid-cols-5/);
+ assert.match(sidebar,/mobile-dock/);
 });
 test("library and account are disclosures, never full-screen",()=>{
  const sidebar=read("components/shell/Sidebar.tsx");

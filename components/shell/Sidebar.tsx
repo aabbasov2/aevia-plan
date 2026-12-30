@@ -51,6 +51,7 @@ export function Sidebar({
   const arcState = aiBusy ? "thinking" as const : "idle" as const;
   const pathname = usePathname();
   const setFocusOpen = useStore((s) => s.setFocusModeOpen);
+  const focusOpen = useStore((s) => s.focusModeOpen);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const libraryButtonRef = useRef<HTMLButtonElement>(null);
   const mobileLibraryButtonRef = useRef<HTMLButtonElement>(null);
@@ -76,6 +77,21 @@ export function Sidebar({
 
   const planActive = ["/plan", "/tasks", "/calendar"].includes(pathname ?? "");
   const libraryActive = ["/inbox", "/thoughts", "/projects", "/commitments", "/focus-world"].includes(pathname ?? "");
+  // Floating-dock indicator: which of the 5 mobile items is active (-1 =
+  // none, e.g. Membership/Settings — the gold rule hides). Mirrors the
+  // active logic the items themselves use.
+  const dockIndex =
+    pathname === "/today" || pathname?.startsWith("/today")
+      ? 0
+      : planActive
+        ? 1
+        : pathname === "/aevia" || pathname?.startsWith("/aevia")
+          ? 2
+          : focusOpen
+            ? 3
+            : libraryActive || libraryOpen
+              ? 4
+              : -1;
 
   return (
     <>
@@ -85,12 +101,15 @@ export function Sidebar({
         <AccountMenu onVisibilityChange={onVisibilityChange} />
       </header>
 
-      <nav aria-label="Primary" className="fixed inset-x-0 bottom-0 z-30 grid h-16 grid-cols-5 border-t border-[var(--border)] bg-[var(--surface)]/95 px-2 pb-[env(safe-area-inset-bottom)] backdrop-blur-sm md:hidden">
-        <SidebarItem mobile href="/today" icon={<LayoutGrid size={16} />} label="Today" />
-        <SidebarItem mobile href="/plan" icon={<ListChecks size={16} />} label="Plan" active={planActive} />
-        <SidebarItem mobile href="/aevia" icon={<AeviaArc size={16} state={arcState} />} label="Aevia AI" />
-        <button type="button" onClick={() => setFocusOpen(true)} aria-label="Focus" className="relative flex min-h-[44px] flex-col items-center justify-center gap-1 rounded-md px-0.5 py-2 text-[10px] text-fg-muted">
-          <span className="flex h-4 w-4 items-center justify-center"><Focus size={16} /></span>
+      {/* Mobile floating dock (direction C, approved 2026-12-30): detached
+          solid bar, no blur, no filled active cell — active is gold icon +
+          label plus one shared gold rule that slides between items. */}
+      <nav aria-label="Primary" className="mobile-dock fixed inset-x-3 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] z-30 flex items-stretch justify-between rounded-[26px] border border-[var(--border-strong)] bg-[var(--surface-2)] p-2.5 md:hidden">
+        <SidebarItem mobile href="/today" icon={<LayoutGrid size={21} />} label="Today" />
+        <SidebarItem mobile href="/plan" icon={<ListChecks size={21} />} label="Plan" active={planActive} />
+        <SidebarItem mobile href="/aevia" icon={<AeviaArc size={21} state={arcState} />} label="Aevia AI" />
+        <button type="button" onClick={() => setFocusOpen(true)} aria-label="Focus" className={cn("relative flex min-h-[54px] flex-1 flex-col items-center justify-center gap-[3px] px-0.5 text-[10.5px]", focusOpen ? "font-semibold text-gold" : "font-medium text-fg-muted")}>
+          <span className="flex h-[21px] w-[21px] items-center justify-center"><Focus size={21} /></span>
           <span className="whitespace-nowrap">Focus</span>
         </button>
         <button
@@ -100,12 +119,19 @@ export function Sidebar({
           aria-label="Library"
           aria-expanded={libraryOpen}
           aria-controls="aevia-library-panel"
-          className={cn("relative flex min-h-[44px] flex-col items-center justify-center gap-1 rounded-md px-0.5 py-2 text-[10px]", libraryActive || libraryOpen ? "bg-[var(--gold-soft)] font-semibold text-fg" : "text-fg-muted")}
+          className={cn("relative flex min-h-[54px] flex-1 flex-col items-center justify-center gap-[3px] px-0.5 text-[10.5px]", libraryActive || libraryOpen ? "font-semibold text-gold" : "font-medium text-fg-muted")}
         >
-          {libraryActive && <span className="absolute bottom-0 left-1/2 h-[2px] w-5 -translate-x-1/2 rounded-full bg-gold" />}
-          <span className={cn("flex h-4 w-4 items-center justify-center", libraryActive ? "text-gold" : "")}><Library size={16} /></span>
+          <span className="flex h-[21px] w-[21px] items-center justify-center"><Library size={21} /></span>
           <span className="whitespace-nowrap">Library</span>
         </button>
+        <span aria-hidden="true" className="pointer-events-none absolute inset-x-2.5 bottom-[13px] h-[3px]">
+          <span
+            className="mobile-dock-rule flex h-full w-1/5 justify-center"
+            style={{ transform: dockIndex >= 0 ? `translateX(${dockIndex * 100}%)` : undefined, opacity: dockIndex >= 0 ? 1 : 0 }}
+          >
+            <span className="h-[3px] w-4 rounded-full bg-gold" />
+          </span>
+        </span>
       </nav>
 
       {hidden ? (
@@ -204,7 +230,7 @@ function LibraryPanel({ onClose }: { onClose: () => void }) {
         id="aevia-library-panel"
         role="dialog"
         aria-label="Library"
-        className="fixed inset-x-3 bottom-[76px] z-50 max-h-[62dvh] overflow-y-auto rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] p-4 shadow-2xl md:inset-x-auto md:bottom-5 md:left-[88px] md:max-h-[calc(100dvh-40px)] md:w-[300px]"
+        className="fixed inset-x-3 bottom-[calc(6.25rem+env(safe-area-inset-bottom))] z-50 max-h-[62dvh] overflow-y-auto rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] p-4 shadow-2xl md:inset-x-auto md:bottom-5 md:left-[88px] md:max-h-[calc(100dvh-40px)] md:w-[300px]"
       >
         <div className="mx-auto mb-3 h-1 w-9 rounded-full bg-[var(--border-strong)] md:hidden" aria-hidden="true" />
         <SidebarSearch variant="panel" />

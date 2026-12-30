@@ -37,7 +37,7 @@ test("decided pricing copy: no Plus trial, student first month free", () => {
   assert.match(page, /there is no Plus trial/);
   assert.match(page, /Plus is €9\/month or €84\/year, paid from day one/);
   assert.match(page, /first student month is free, then €24\/semester, never auto-charged/);
-  assert.match(page, /15 AI actions\/month/);
+  assert.match(page, /15 AI planning actions a month/);
   assert.doesNotMatch(page, /14-day|first semester free|start (your |plus |student )?trial/i);
 });
 

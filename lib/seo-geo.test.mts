@@ -20,7 +20,7 @@ test("llms.txt exists with dated pricing facts and entity statement", () => {
   assert.match(llms, /1 month free, then €24 per semester/);
   assert.match(llms, /never auto-charged/);
   assert.match(llms, /€9 per month or €84 per year/);
-  assert.match(llms, /15 AI planning actions per month/);
+  assert.match(llms, /15 AI planning actions a month/);
   assert.match(llms, /checked 30 December 2026/);
   assert.doesNotMatch(llms, /first semester free/i);
   assert.doesNotMatch(llms, /LAUNCH30/);

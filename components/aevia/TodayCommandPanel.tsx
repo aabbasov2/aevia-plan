@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { addDays, format, startOfDay } from "date-fns";
 import { AlertTriangle, ArrowUpRight, CalendarDays, Clock3, RotateCcw, Trash2, X } from "lucide-react";
-import { AeviaArc } from "@/components/brand/AeviaArc";
+import { AeviaMascot } from "@/components/brand/AeviaMascot";
 import { DayRecoveryModal } from "@/components/aevia/DayRecoveryModal";
 import { AiDisclosure } from "@/components/privacy/AiDisclosure";
 import { useStore } from "@/lib/store";
@@ -14,6 +14,7 @@ import type { CalendarEvent, ProjectKey, Task } from "@/lib/types";
 import { PROJECTS } from "@/lib/projects";
 import { weekStart } from "@/lib/time";
 import { buildPlan, planningWeekStart } from "@/lib/planner";
+import { buildClearProposal, type ClearProposal } from "@/lib/clear-schedule";
 import { calendarEventInterval, findCalendarOverlaps, isBlockingCalendarEvent } from "@/lib/calendar-conflicts";
 
 type PlanPreview = {
@@ -28,8 +29,16 @@ type PlanPreview = {
   snapshotKey: string;
 };
 
+type ClearPreview = {
+  start: Date;
+  end: Date;
+  label: string;
+  proposal: ClearProposal;
+  snapshotKey: string;
+};
+
 type CommandResult = {
-  intent: "create_task" | "create_event" | "plan_week" | "summarize" | "risks" | "availability" | "recover" | "clarify" | "chat" | "out_of_scope";
+  intent: "create_task" | "create_event" | "plan_week" | "clear_schedule" | "summarize" | "risks" | "availability" | "recover" | "clarify" | "chat" | "out_of_scope";
   rangeStart?: string;
   rangeEnd?: string;
   eventTitle?: string;
@@ -167,6 +176,8 @@ export function TodayCommandPanel({ onStartFocus, presentation = "inline" }: { o
   });
   const createTask = useStore((state) => state.createTask);
   const createEvent = useStore((state) => state.createEvent);
+  const removeTask = useStore((state) => state.removeTask);
+  const deleteEvents = useStore((state) => state.deleteEvents);
   const scheduleUnscheduledTask = useStore((state) => state.scheduleUnscheduledTask);
   const setEventKind = useStore((state) => state.setEventKind);
   const [request, setRequest] = useState("");
@@ -174,6 +185,7 @@ export function TodayCommandPanel({ onStartFocus, presentation = "inline" }: { o
   const [recoveryOpen, setRecoveryOpen] = useState(false);
   const [recoveryDescription, setRecoveryDescription] = useState("");
   const [planPreview, setPlanPreview] = useState<PlanPreview | null>(null);
+  const [clearPreview, setClearPreview] = useState<ClearPreview | null>(null);
   const [busy, setBusy] = useState(false);
   const [arcState, setArcState] = useState<"idle" | "thinking" | "finished" | "error">("idle");
   const [windowOpen, setWindowOpen] = useState(false);
@@ -207,6 +219,7 @@ export function TodayCommandPanel({ onStartFocus, presentation = "inline" }: { o
     setRequest("");
     setActionProposal(null);
     setPlanPreview(null);
+    setClearPreview(null);
     setRecoveryDescription("");
     setRecoveryOpen(false);
     setArcState("idle");
@@ -288,6 +301,7 @@ export function TodayCommandPanel({ onStartFocus, presentation = "inline" }: { o
     if (arcStateTimer.current !== null) window.clearTimeout(arcStateTimer.current);
     setArcState("thinking");
     setPlanPreview(null);
+    setClearPreview(null);
     appendAssistantMessage({ role: "user", content: message });
     let failed = false;
     useAiBusy.getState().begin();
@@ -371,6 +385,11 @@ export function TodayCommandPanel({ onStartFocus, presentation = "inline" }: { o
         case "plan_week": {
           if (!rangeStart) { addAssistantMessage(command.response || "Which week should I plan?"); break; }
           createPlanPreview(rangeStart, command.response);
+          break;
+        }
+        case "clear_schedule": {
+          if (!rangeStart || !rangeEnd) { addAssistantMessage(command.response || "Which period should I clear?"); break; }
+          createClearPreview(rangeStart, rangeEnd, command.response);
           break;
         }
         case "summarize":
@@ -461,6 +480,40 @@ export function TodayCommandPanel({ onStartFocus, presentation = "inline" }: { o
         : `Your plan for ${weekLabel} is up to date.`);
   }
 
+  function createClearPreview(start: Date, end: Date, responseText?: string) {
+    const currentState = useStore.getState();
+    const proposal = buildClearProposal(currentState.tasks, currentState.events, start, end);
+    const rangeLabel = dateRangeLabel(start, addDays(end, -1));
+    if (proposal.totalCount === 0) {
+      addAssistantMessage(`There’s nothing in ${rangeLabel} to remove — no tasks or events in that range.`);
+      return;
+    }
+    if (responseText) addAssistantMessage(responseText);
+    setClearPreview({ start, end, label: rangeLabel, proposal, snapshotKey: scheduleSnapshotKey() });
+  }
+
+  function applyClearPreview() {
+    if (!clearPreview) return;
+    if (clearPreview.snapshotKey !== scheduleSnapshotKey()) {
+      // Same staleness guard as plan previews: never delete from a
+      // stale list. Rebuild and make the user review the fresh one.
+      const { start, end } = clearPreview;
+      setClearPreview(null);
+      createClearPreview(start, end, "Your schedule changed while this proposal was open, so I refreshed the list. Review it and approve again.");
+      return;
+    }
+    const { proposal, label } = clearPreview;
+    track("ai_proposal_accepted", { surface: "command" });
+    // The only write path for a clear: the store's manual-delete
+    // actions, so Google tombstones and sync behave identically to
+    // deleting by hand. Tasks go first (their blocks go with them),
+    // then the standalone events.
+    for (const taskId of proposal.taskIds) removeTask(taskId);
+    if (proposal.eventIds.length) deleteEvents(proposal.eventIds);
+    setClearPreview(null);
+    addAssistantMessage(`Cleared ${label}: removed ${proposal.tasks.length} task${proposal.tasks.length === 1 ? "" : "s"} and ${proposal.events.length} event${proposal.events.length === 1 ? "" : "s"}${proposal.taskEvents.length ? ` (plus ${proposal.taskEvents.length} task block${proposal.taskEvents.length === 1 ? "" : "s"} that belonged to those tasks)` : ""}.`);
+  }
+
   function summarizeDay() {
     const now = new Date();
     const start = startOfDay(now);
@@ -537,10 +590,15 @@ export function TodayCommandPanel({ onStartFocus, presentation = "inline" }: { o
     { label: "Prepare for next week", description: "See what can fit ahead", icon: <RotateCcw size={15} />, prompt: "Plan my tasks for next week" },
   ];
 
+  // Assistant avatar is the Arc mascot (Aziz, 30 Dec 2026), not the Λ logo.
+  // The floating window is always a dark surface, so it takes the light-gold
+  // onDark variant; the inline panel follows the app theme.
+  const mascotVariant = presentation === "window" ? "onDark" : "auto";
+
   if (presentation === "window" && !windowOpen) {
     return <>
       <button type="button" onClick={() => setWindowOpen(true)} className="fixed bottom-5 right-5 z-40 hidden h-12 md:inline-flex items-center gap-2.5 rounded-full border border-[#dfc08c]/30 bg-[#171513]/95 px-4 text-[12px] font-medium text-[#f0e6d7] shadow-[0_10px_36px_rgba(0,0,0,.45)] backdrop-blur-xl transition hover:border-[#dfc08c]/60 hover:bg-[#211e19] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#dfc08c]">
-        <AeviaArc size={22} /> Aevia AI <span className="sr-only">Open assistant window</span>
+        <AeviaMascot size={30} variant="onDark" /> Aevia AI <span className="sr-only">Open assistant window</span>
       </button>
       <DayRecoveryModal open={recoveryOpen} onOpenChange={setRecoveryOpen} initialDescription={recoveryDescription} />
     </>;
@@ -551,59 +609,60 @@ export function TodayCommandPanel({ onStartFocus, presentation = "inline" }: { o
     aria-modal={presentation === "window" ? true : undefined}
     aria-labelledby="aevia-ai-title"
     className={presentation === "window"
-      ? "fixed inset-y-3 right-3 z-[61] flex w-[min(500px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-[22px] border border-white/[0.12] bg-[linear-gradient(155deg,rgba(23,22,21,.98),rgba(12,13,16,.98)_68%)] text-fg shadow-[0_28px_100px_rgba(0,0,0,.65)] backdrop-blur-2xl sm:inset-y-5 sm:right-5 sm:w-[min(520px,calc(100vw-2.5rem))]"
+      ? "ai-panel-dark fixed inset-y-3 right-3 z-[61] flex w-[min(500px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-[22px] border border-white/[0.12] bg-[linear-gradient(155deg,rgba(23,22,21,.98),rgba(12,13,16,.98)_68%)] text-fg shadow-[0_28px_100px_rgba(0,0,0,.65)] backdrop-blur-2xl sm:inset-y-5 sm:right-5 sm:w-[min(520px,calc(100vw-2.5rem))]"
       : "today-card overflow-hidden rounded-2xl"}
   >
-      <div className="flex shrink-0 items-center gap-3 border-b border-white/[0.09] px-5 py-4 sm:px-6">
-        <AeviaArc size={28} state={busy ? "thinking" : arcState} />
-        <div className="min-w-0 flex-1"><h2 id="aevia-ai-title" className="text-[17px] font-medium text-[#f2eadd]">Aevia AI</h2><p className="text-[10px] text-white/45">Your planning assistant</p></div>
-        <span aria-live="polite" className={`text-[10px] ${arcState === "error" ? "text-[#c98c82]" : "text-white/40"}`}>{busy ? "Thinking…" : arcState === "error" ? "Couldn't respond" : arcState === "finished" ? "Responded" : "Ready"}</span>
-        {messages.length > 0 && <button type="button" onClick={clearConversation} disabled={busy} className="ml-1 inline-flex h-8 items-center gap-1.5 rounded-full px-2 text-white/45 transition hover:bg-white/[0.07] hover:text-white/85 disabled:cursor-not-allowed disabled:opacity-35" aria-label="Clear Aevia AI conversation" title={busy ? "Wait for Aevia to finish before clearing" : "Clear conversation"}><Trash2 size={14} /><span className="hidden text-[10px] sm:inline">Clear</span></button>}
-        {presentation === "window" && <button type="button" onClick={() => setWindowOpen(false)} className="ml-1 inline-flex h-8 w-8 items-center justify-center rounded-full text-white/55 transition hover:bg-white/[0.08] hover:text-white" aria-label="Close Aevia AI"><X size={16} /></button>}
+      <div className="flex shrink-0 items-center gap-3 border-b border-border px-5 py-4 sm:px-6">
+        <AeviaMascot size={40} variant={mascotVariant} state={busy ? "thinking" : arcState} />
+        <div className="min-w-0 flex-1"><h2 id="aevia-ai-title" className="text-[17px] font-medium text-fg">Aevia AI</h2><p className="text-[10px] text-fg-muted">Your planning assistant</p></div>
+        <span aria-live="polite" className={`text-[10px] ${arcState === "error" ? "text-[var(--danger)]" : "text-fg-subtle"}`}>{busy ? "Thinking…" : arcState === "error" ? "Couldn't respond" : arcState === "finished" ? "Responded" : "Ready"}</span>
+        {messages.length > 0 && <button type="button" onClick={clearConversation} disabled={busy} className="ml-1 inline-flex h-8 items-center gap-1.5 rounded-full px-2 text-fg-muted transition hover:bg-[var(--surface-2)] hover:text-fg disabled:cursor-not-allowed disabled:opacity-35" aria-label="Clear Aevia AI conversation" title={busy ? "Wait for Aevia to finish before clearing" : "Clear conversation"}><Trash2 size={14} /><span className="hidden text-[10px] sm:inline">Clear</span></button>}
+        {presentation === "window" && <button type="button" onClick={() => setWindowOpen(false)} className="ml-1 inline-flex h-8 w-8 items-center justify-center rounded-full text-fg-muted transition hover:bg-[var(--surface-2)] hover:text-fg" aria-label="Close Aevia AI"><X size={16} /></button>}
       </div>
       <div className={presentation === "window" ? "flex min-h-0 flex-1 flex-col px-4 pb-4 pt-4 sm:px-5" : "p-5 sm:p-6"}>
         <AiDisclosure className="mb-4 shrink-0" />
         <div ref={conversationRef} className={presentation === "window" ? "min-h-0 flex-1 space-y-3 overflow-y-auto px-0.5 pb-4" : "max-h-[360px] space-y-3 overflow-y-auto pr-1"} aria-live="polite">
           {messages.length === 0 && <div className="flex min-h-full flex-col justify-center py-5">
             <div className="mx-auto flex max-w-[350px] flex-col items-center text-center">
-              <AeviaArc size={54} className="mb-5" />
-              <h3 className="serif text-[25px] leading-tight text-[#f0e6d7]">How can I help you today?</h3>
-              <p className="mt-2 max-w-[310px] text-[12px] leading-5 text-white/50">Plan, resolve conflicts, and find time for what matters.</p>
+              <AeviaMascot size={72} variant={mascotVariant} className="mb-5" />
+              <h3 className="serif text-[25px] leading-tight text-fg">How can I help you today?</h3>
+              <p className="mt-2 max-w-[310px] text-[12px] leading-5 text-fg-muted">Plan, resolve conflicts, and find time for what matters.</p>
             </div>
             <div className="mx-auto mt-8 grid w-full max-w-[390px] grid-cols-1 gap-2 sm:grid-cols-2">
-              {welcomePrompts.map((item) => <button key={item.label} type="button" onClick={() => item.label === "Plan my day" ? planToday() : item.label === "Check for conflicts" ? showRisks() : choosePrompt(item.prompt)} className="group flex min-h-[58px] items-center gap-3 rounded-xl border border-white/[0.09] bg-white/[0.025] px-3.5 py-2.5 text-left transition hover:border-[#dfc08c]/35 hover:bg-[#dfc08c]/[0.06]">
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#dfc08c]/15 bg-[#dfc08c]/[0.07] text-[#e8c68f]">{item.icon}</span>
-                <span className="min-w-0"><span className="block text-[11px] font-medium text-white/85">{item.label}</span><span className="mt-0.5 block text-[9px] leading-4 text-white/40">{item.description}</span></span>
-                <ArrowUpRight size={13} className="ml-auto shrink-0 text-white/25 transition group-hover:text-[#e8c68f]" />
+              {welcomePrompts.map((item) => <button key={item.label} type="button" onClick={() => item.label === "Plan my day" ? planToday() : item.label === "Check for conflicts" ? showRisks() : choosePrompt(item.prompt)} className="group flex min-h-[58px] items-center gap-3 rounded-xl border border-border bg-[var(--surface-2)] px-3.5 py-2.5 text-left transition hover:border-[var(--gold)]/40 hover:bg-[var(--gold-soft)]">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--gold)]/25 bg-[var(--gold-soft)] text-gold">{item.icon}</span>
+                <span className="min-w-0"><span className="block text-[11px] font-medium text-fg">{item.label}</span><span className="mt-0.5 block text-[9px] leading-4 text-fg-muted">{item.description}</span></span>
+                <ArrowUpRight size={13} className="ml-auto shrink-0 text-fg-subtle transition group-hover:text-gold" />
               </button>)}
             </div>
           </div>}
           {messages.map((message) => <div key={message.id} className={`flex ${message.role === "user" ? "justify-end" : "justify-start"}`}>
-            <div className={`max-w-[92%] whitespace-pre-wrap rounded-[16px] px-3.5 py-3 text-[12px] leading-[1.65] ${message.role === "user" ? "rounded-tr-[5px] border border-white/[0.06] bg-white/[0.09] text-[#f0e8dd]" : "rounded-tl-[5px] border border-white/[0.045] bg-[#111216]/90 text-white/65"}`}>{message.role === "assistant" && <AeviaArc size={12} className="mr-1.5 inline align-[-2px]" />}{message.content}</div>
+            <div className={`max-w-[92%] whitespace-pre-wrap rounded-[16px] px-3.5 py-3 text-[12px] leading-[1.65] ${message.role === "user" ? "rounded-tr-[5px] border border-border bg-[var(--gold-soft)] text-fg" : "rounded-tl-[5px] border border-border bg-[var(--surface-2)] text-fg"}`}>{message.role === "assistant" && <AeviaMascot size={18} variant={mascotVariant} className="mr-1.5 inline align-[-2px]" />}{message.content}</div>
           </div>)}
-          {actionProposal && <div className="mx-1 overflow-hidden rounded-2xl border border-[#e5c58e]/20 bg-[#111216]/85 shadow-[0_12px_40px_rgba(0,0,0,.2)]" aria-live="polite">
-            <div className="flex items-start gap-2 border-b border-white/[0.07] px-4 py-3.5"><AeviaArc size={17} className="mt-0.5" /><div><p className="text-[12px] font-medium text-[#f0e6d7]">Review proposed {actionProposal.type === "task_batch" ? `${actionProposal.count} tasks` : actionProposal.type === "task" ? "task" : "calendar event"}</p><p className="mt-0.5 text-[10px] text-white/45">Accept to add it to Aevia.</p></div></div>
-            <div className="space-y-2 px-4 py-3.5 text-[11px]"><p className="font-medium text-[#f2eadd]">{actionProposal.title}</p>
-              {actionProposal.type === "task" || actionProposal.type === "task_batch" ? <><p className="text-white/55">{actionProposal.type === "task_batch" ? `${actionProposal.count} tasks · ` : "Task · "}{actionProposal.durationMinutes} min{actionProposal.type === "task_batch" ? ` each · ${Math.round(actionProposal.count * actionProposal.durationMinutes / 60 * 10) / 10}h total` : ""} · {PROJECTS[actionProposal.project].label}</p>{actionProposal.type === "task_batch" && <div className="max-h-28 overflow-y-auto rounded-lg border border-white/[0.07] px-2.5 py-1 text-[10px] text-white/55">{Array.from({ length: actionProposal.count }, (_, index) => <p key={index} className="py-1">{actionProposal.title} {index + 1}</p>)}</div>}{actionProposal.deadlineDate && <p className="text-white/55">Due {format(new Date(`${actionProposal.deadlineDate}T12:00:00`), "EEE, MMM d, yyyy")}</p>}{actionProposal.type === "task" && actionProposal.scheduleImmediately && <p className="text-[#e5c58e]">Add to Tasks and schedule in the next suitable open slot</p>}</>
-                : <><p className="text-white/55">{actionProposal.kind[0].toUpperCase() + actionProposal.kind.slice(1)} · {format(actionProposal.start, "EEE, MMM d · HH:mm")} · {actionProposal.durationMinutes} min</p>{(() => {
+          {actionProposal && <div className="mx-1 overflow-hidden rounded-2xl border border-[var(--gold)]/25 bg-[var(--surface)] shadow-[0_12px_40px_rgba(0,0,0,.2)]" aria-live="polite">
+            <div className="flex items-start gap-2 border-b border-border px-4 py-3.5"><AeviaMascot size={26} variant={mascotVariant} className="mt-0.5" /><div><p className="text-[12px] font-medium text-fg">Review proposed {actionProposal.type === "task_batch" ? `${actionProposal.count} tasks` : actionProposal.type === "task" ? "task" : "calendar event"}</p><p className="mt-0.5 text-[10px] text-fg-muted">Accept to add it to Aevia.</p></div></div>
+            <div className="space-y-2 px-4 py-3.5 text-[11px]"><p className="font-medium text-fg">{actionProposal.title}</p>
+              {actionProposal.type === "task" || actionProposal.type === "task_batch" ? <><p className="text-fg-muted">{actionProposal.type === "task_batch" ? `${actionProposal.count} tasks · ` : "Task · "}{actionProposal.durationMinutes} min{actionProposal.type === "task_batch" ? ` each · ${Math.round(actionProposal.count * actionProposal.durationMinutes / 60 * 10) / 10}h total` : ""} · {PROJECTS[actionProposal.project].label}</p>{actionProposal.type === "task_batch" && <div className="max-h-28 overflow-y-auto rounded-lg border border-border px-2.5 py-1 text-[10px] text-fg-muted">{Array.from({ length: actionProposal.count }, (_, index) => <p key={index} className="py-1">{actionProposal.title} {index + 1}</p>)}</div>}{actionProposal.deadlineDate && <p className="text-fg-muted">Due {format(new Date(`${actionProposal.deadlineDate}T12:00:00`), "EEE, MMM d, yyyy")}</p>}{actionProposal.type === "task" && actionProposal.scheduleImmediately && <p className="text-gold">Add to Tasks and schedule in the next suitable open slot</p>}</>
+                : <><p className="text-fg-muted">{actionProposal.kind[0].toUpperCase() + actionProposal.kind.slice(1)} · {format(actionProposal.start, "EEE, MMM d · HH:mm")} · {actionProposal.durationMinutes} min</p>{(() => {
                   const proposed: CalendarEvent = { id: "proposed-ai-event", title: actionProposal.title, start: actionProposal.start.toISOString(), durationMinutes: actionProposal.durationMinutes, kind: actionProposal.kind, origin: "user" };
                   const overlaps = findCalendarOverlaps([...events, proposed], actionProposal.start.getTime(), actionProposal.start.getTime() + actionProposal.durationMinutes * 60_000).filter((overlap) => overlap.first.id === proposed.id || overlap.second.id === proposed.id);
-                  return overlaps.length ? <div className="rounded-xl border border-[#d77968]/20 bg-[#a54034]/[0.1] px-3 py-2.5 text-[10px] text-[#e6b2a4]"><p>Aevia flagged {overlaps.length} overlap{overlaps.length === 1 ? "" : "s"}. This event will be added at the time you requested.</p>{overlaps.map((overlap) => <p key={overlap.key} className="mt-1.5">{overlap.first.title} / {overlap.second.title} · {format(new Date(overlap.start), "HH:mm")}–{format(new Date(overlap.end), "HH:mm")} · {overlap.recommendation}</p>)}</div> : null;
+                  return overlaps.length ? <div className="rounded-xl border border-[var(--danger)]/30 bg-[var(--danger)]/10 px-3 py-2.5 text-[10px] text-[var(--danger)]"><p>Aevia flagged {overlaps.length} overlap{overlaps.length === 1 ? "" : "s"}. This event will be added at the time you requested.</p>{overlaps.map((overlap) => <p key={overlap.key} className="mt-1.5">{overlap.first.title} / {overlap.second.title} · {format(new Date(overlap.start), "HH:mm")}–{format(new Date(overlap.end), "HH:mm")} · {overlap.recommendation}</p>)}</div> : null;
                 })()}</>}
             </div>
-            <div className="flex justify-end gap-2 border-t border-white/[0.07] px-4 py-3"><button type="button" className="btn h-8 px-3 text-[10px]" onClick={() => { track("ai_proposal_rejected", { surface: "command" }); setActionProposal(null); }}>Dismiss</button><button type="button" className="btn btn-gold h-8 px-3 text-[10px]" onClick={acceptActionProposal}>Accept and add <ArrowUpRight size={12} /></button></div>
+            <div className="flex justify-end gap-2 border-t border-border px-4 py-3"><button type="button" className="btn h-8 px-3 text-[10px]" onClick={() => { track("ai_proposal_rejected", { surface: "command" }); setActionProposal(null); }}>Dismiss</button><button type="button" className="btn btn-gold h-8 px-3 text-[10px]" onClick={acceptActionProposal}>Accept and add <ArrowUpRight size={12} /></button></div>
           </div>}
-          {pendingEventPrompts.map(({ type, event, task }) => <div key={`${type}-${event.id}`} className="mx-1 rounded-xl border border-[#e5c58e]/15 bg-[#151519]/90 px-3.5 py-3 text-[12px] leading-5 text-[#e8dfd2]"><div className="flex items-start gap-2"><AeviaArc size={15} className="mt-1" /><p>{type === "focus" ? `Focus block · ${task.title} at ${format(new Date(event.start), "HH:mm")}` : `${task.title} block ended at ${format(new Date(new Date(event.start).getTime() + event.durationMinutes * 60_000), "HH:mm")}`}</p></div><div className="mt-2 flex flex-wrap gap-2 pl-5">{type === "focus" ? <><button type="button" className="btn btn-gold h-7 px-2.5 text-[10px]" onClick={() => { respondToEventPrompt(event.id, "focus", "started"); handleStartFocus(task.id, event.durationMinutes, event.id); }}>Start focus</button><button type="button" className="btn h-7 px-2.5 text-[10px]" onClick={() => respondToEventPrompt(event.id, "focus", "skipped")}>Not now</button></> : <><button type="button" className="btn btn-gold h-7 px-2.5 text-[10px]" onClick={() => { respondToEventPrompt(event.id, "completion", "done"); toggleComplete(task.id); }}>Yes, mark done</button><button type="button" className="btn h-7 px-2.5 text-[10px]" onClick={() => respondToEventPrompt(event.id, "completion", "not_done")}>Not yet</button></>}</div></div>)}
-          {busy && <div className="flex justify-start"><div className="inline-flex items-center gap-2 rounded-xl rounded-tl-sm border border-white/[0.05] bg-[#111216]/90 px-3.5 py-3 text-[11px] text-white/55"><AeviaArc size={18} state="thinking" />Thinking through your schedule…</div></div>}
+          {pendingEventPrompts.map(({ type, event, task }) => <div key={`${type}-${event.id}`} className="mx-1 rounded-xl border border-[var(--gold)]/25 bg-[var(--surface-2)] px-3.5 py-3 text-[12px] leading-5 text-fg"><div className="flex items-start gap-2"><AeviaMascot size={22} variant={mascotVariant} className="mt-1" /><p>{type === "focus" ? `Focus block · ${task.title} at ${format(new Date(event.start), "HH:mm")}` : `${task.title} block ended at ${format(new Date(new Date(event.start).getTime() + event.durationMinutes * 60_000), "HH:mm")}`}</p></div><div className="mt-2 flex flex-wrap gap-2 pl-5">{type === "focus" ? <><button type="button" className="btn btn-gold h-7 px-2.5 text-[10px]" onClick={() => { respondToEventPrompt(event.id, "focus", "started"); handleStartFocus(task.id, event.durationMinutes, event.id); }}>Start focus</button><button type="button" className="btn h-7 px-2.5 text-[10px]" onClick={() => respondToEventPrompt(event.id, "focus", "skipped")}>Not now</button></> : <><button type="button" className="btn btn-gold h-7 px-2.5 text-[10px]" onClick={() => { respondToEventPrompt(event.id, "completion", "done"); toggleComplete(task.id); }}>Yes, mark done</button><button type="button" className="btn h-7 px-2.5 text-[10px]" onClick={() => respondToEventPrompt(event.id, "completion", "not_done")}>Not yet</button></>}</div></div>)}
+          {busy && <div className="flex justify-start"><div className="inline-flex items-center gap-2 rounded-xl rounded-tl-sm border border-border bg-[var(--surface-2)] px-3.5 py-3 text-[11px] text-fg-muted"><AeviaMascot size={27} variant={mascotVariant} state="thinking" />Thinking through your schedule…</div></div>}
         </div>
 
         {messages.length > 0 && <div className="mb-2 flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none]">
-          {["Find time for a task", "Check for conflicts", "Summarize today", "My day changed"].map((prompt) => <button key={prompt} type="button" onClick={() => prompt === "Check for conflicts" ? showRisks() : prompt === "Summarize today" ? summarizeDay() : prompt === "My day changed" ? (setRecoveryDescription(""), setRecoveryOpen(true)) : choosePrompt(prompt)} className="shrink-0 rounded-full border border-white/[0.08] bg-white/[0.025] px-3 py-1.5 text-[9px] text-white/55 transition hover:border-[#dfc08c]/30 hover:text-[#f0e6d7]">{prompt}</button>)}
+          {["Find time for a task", "Check for conflicts", "Summarize today", "My day changed"].map((prompt) => <button key={prompt} type="button" onClick={() => prompt === "Check for conflicts" ? showRisks() : prompt === "Summarize today" ? summarizeDay() : prompt === "My day changed" ? (setRecoveryDescription(""), setRecoveryOpen(true)) : choosePrompt(prompt)} className="shrink-0 rounded-full border border-border bg-[var(--surface-2)] px-3 py-1.5 text-[9px] text-fg-muted transition hover:border-[var(--gold)]/40 hover:text-fg">{prompt}</button>)}
         </div>}
 
         {planPreview && <PlanPreviewCard preview={planPreview} tasks={tasks} onApply={applyPlanPreview} onCancel={() => setPlanPreview(null)} />}
-        <form onSubmit={handleSubmit} className="mt-2 flex shrink-0 items-center gap-2 rounded-[15px] border border-white/[0.1] bg-[#0b0c0f]/90 p-2 pl-3.5 shadow-[0_4px_22px_rgba(0,0,0,.18)] transition focus-within:border-[#dfc08c]/35">
-          <input ref={inputRef} value={request} onChange={(event) => setRequest(event.target.value)} className="min-w-0 flex-1 bg-transparent py-1 text-[11px] text-fg outline-none placeholder:text-white/35" placeholder={busy ? "Aevia is thinking…" : messages.length ? "Ask a follow-up…" : "Ask Aevia anything…"} aria-label="Ask Aevia about your schedule" />
+        {clearPreview && <ClearPreviewCard preview={clearPreview} onApply={applyClearPreview} onCancel={() => setClearPreview(null)} />}
+        <form onSubmit={handleSubmit} className="mt-2 flex shrink-0 items-center gap-2 rounded-[15px] border border-border bg-[var(--surface-2)] p-2 pl-3.5 shadow-[0_4px_22px_rgba(0,0,0,.18)] transition focus-within:border-[var(--gold)]/50">
+          <input ref={inputRef} value={request} onChange={(event) => setRequest(event.target.value)} className="min-w-0 flex-1 bg-transparent py-1 text-[11px] text-fg caret-gold outline-none placeholder:text-fg-subtle" placeholder={busy ? "Aevia is thinking…" : messages.length ? "Ask a follow-up…" : "Ask Aevia anything…"} aria-label="Ask Aevia about your schedule" />
           <button disabled={!request.trim() || busy || Boolean(actionProposal)} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[linear-gradient(145deg,#eed0a2,#b9824c)] text-[#17120c] shadow-[0_2px_10px_rgba(221,174,112,.22)] transition hover:brightness-110 disabled:opacity-45" aria-label="Send request to Aevia">{busy ? <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-r-transparent" /> : <ArrowUpRight size={16} />}</button>
         </form>
       </div>
@@ -650,13 +709,13 @@ function PlanPreviewCard({ preview, tasks, onApply, onCancel }: {
           </div>)}
         </div> : <p className="mt-1 text-[9px] text-fg-subtle">None.</p>}
       </section>
-      {lateTasks.length > 0 && <section className="rounded-lg border border-[#e6a07d]/20 bg-[#e6a07d]/5 p-2.5">
-        <p className="text-[10px] font-medium text-[#e6a07d]">Placed after the deadline ({lateTasks.length})</p>
+      {lateTasks.length > 0 && <section className="rounded-lg border border-[var(--danger)]/25 bg-[var(--danger)]/5 p-2.5">
+        <p className="text-[10px] font-medium text-[var(--danger)]">Placed after the deadline ({lateTasks.length})</p>
         <p className="mt-1 text-[9px] leading-4 text-fg-muted">These deadlines cannot be met, so the work is placed in the earliest available time after them:</p>
         <p className="mt-1 text-[10px] text-fg">{lateTasks.map((task) => `${task.title} (${preview.lateMinutesByTask[task.id] ?? 0}m after deadline)`).join(", ")}</p>
       </section>}
-      {unscheduledTasks.length > 0 && <section className="rounded-lg border border-[#e6a07d]/20 bg-[#e6a07d]/5 p-2.5">
-        <p className="text-[10px] font-medium text-[#e6a07d]">Still needs time ({unscheduledTasks.length})</p>
+      {unscheduledTasks.length > 0 && <section className="rounded-lg border border-[var(--danger)]/25 bg-[var(--danger)]/5 p-2.5">
+        <p className="text-[10px] font-medium text-[var(--danger)]">Still needs time ({unscheduledTasks.length})</p>
         <p className="mt-1 text-[9px] leading-4 text-fg-muted">No new blocks were found for these tasks this week:</p>
         <p className="mt-1 text-[10px] text-fg">{unscheduledTasks.map((task) => `${task.title} (${preview.unscheduledMinutesByTask[task.id] ?? 0}m unplaced)`).join(", ")}</p>
         {preview.keptEvents.length > 0 && <>
@@ -674,6 +733,46 @@ function PlanPreviewCard({ preview, tasks, onApply, onCancel }: {
     <div className="flex justify-end gap-2 border-t border-[var(--border)] px-3.5 py-2.5">
       <button type="button" className="btn h-7 px-2.5 text-[10px]" onClick={onCancel}>Keep current plan</button>
       <button type="button" className="btn btn-gold h-7 px-2.5 text-[10px] disabled:opacity-40" onClick={onApply} disabled={!hasChanges}>Apply these changes</button>
+    </div>
+  </div>;
+}
+
+function ClearPreviewCard({ preview, onApply, onCancel }: {
+  preview: ClearPreview;
+  onApply: () => void;
+  onCancel: () => void;
+}) {
+  const { proposal, label } = preview;
+  return <div className="mt-4 overflow-hidden rounded-xl border border-[var(--danger)]/35 bg-[var(--surface)]" aria-live="polite">
+    <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] px-3.5 py-3">
+      <div><p className="text-[12px] font-medium text-fg">Review removal proposal</p><p className="mt-0.5 text-[10px] text-fg-muted">{label} · {proposal.tasks.length} task{proposal.tasks.length === 1 ? "" : "s"} · {proposal.events.length + proposal.taskEvents.length} event{proposal.events.length + proposal.taskEvents.length === 1 ? "" : "s"}</p></div>
+      <span className="rounded-full bg-[var(--danger)]/10 px-2 py-1 text-[9px] text-[var(--danger)]">Deletes on approve</span>
+    </div>
+    <div className="max-h-64 space-y-3 overflow-y-auto px-3.5 py-3">
+      <section>
+        <p className="text-[10px] font-medium text-fg">Tasks to delete ({proposal.tasks.length})</p>
+        {proposal.tasks.length ? <div className="mt-1 divide-y divide-[var(--border)] rounded-lg border border-[var(--border)]">
+          {proposal.tasks.map((task) => <div key={task.id} className="flex items-center justify-between gap-3 px-2.5 py-2 text-[10px]">
+            <span className="min-w-0 truncate text-fg">{task.title}</span>
+            <span className="shrink-0 text-fg-muted">{task.durationMinutes}m{task.deadline ? ` · due ${format(new Date(task.deadline), "EEE, MMM d")}` : ""}</span>
+          </div>)}
+        </div> : <p className="mt-1 text-[9px] text-fg-subtle">No tasks in this range.</p>}
+        {proposal.taskEvents.length > 0 && <p className="mt-1.5 text-[9px] leading-4 text-fg-subtle">Their {proposal.taskEvents.length} scheduled block{proposal.taskEvents.length === 1 ? "" : "s"} are removed with them.</p>}
+      </section>
+      <section>
+        <p className="text-[10px] font-medium text-fg">Other events to remove ({proposal.events.length})</p>
+        {proposal.events.length ? <div className="mt-1 divide-y divide-[var(--border)] rounded-lg border border-[var(--border)]">
+          {proposal.events.map((event) => <div key={event.id} className="flex items-center justify-between gap-3 px-2.5 py-2 text-[10px]">
+            <span className="min-w-0 truncate text-fg">{event.title}</span>
+            <span className="shrink-0 text-fg-muted">{format(new Date(event.start), "EEE, MMM d · HH:mm")} · {event.durationMinutes}m</span>
+          </div>)}
+        </div> : <p className="mt-1 text-[9px] text-fg-subtle">None.</p>}
+      </section>
+    </div>
+    <p className="border-t border-[var(--border)] px-3.5 py-2 text-[9px] leading-4 text-fg-subtle">Nothing has been removed yet. Approving deletes the items above through the same path as deleting them by hand — copies synced to Google Calendar are removed there too. Lunch placeholders are kept; Aevia recreates them automatically.</p>
+    <div className="flex justify-end gap-2 border-t border-[var(--border)] px-3.5 py-2.5">
+      <button type="button" className="btn h-7 px-2.5 text-[10px]" onClick={onCancel}>Keep everything</button>
+      <button type="button" className="btn h-7 px-2.5 text-[10px] disabled:opacity-40" style={{ background: "var(--danger)", color: "#fff", borderColor: "transparent" }} onClick={onApply} disabled={proposal.totalCount === 0}>Delete {proposal.totalCount} item{proposal.totalCount === 1 ? "" : "s"}</button>
     </div>
   </div>;
 }

@@ -2,7 +2,7 @@ import type { Metadata } from "next"; import Link from "next/link"; import { Mar
 export const metadata: Metadata = { title: "Best AI Planners for Working Students: 7 Compared Honestly", description: "Seven planners compared for students with jobs: Aevia Plan, Motion, Reclaim, MyStudyLife, Sunsama, Akiflow and Thynq — prices checked December 2026, free plans, student pricing, and which ones actually plan around work shifts.", alternates: { canonical: "/best-ai-planner-for-working-students" }, openGraph: { title: "Best AI Planners for Working Students — Aevia Plan", description: "Honest comparison: prices, free plans, student pricing, shift-aware planning.", url: "https://aeviaplan.com/best-ai-planner-for-working-students", siteName: "Aevia Plan", type: "website", images: [{ url: "/opengraph-image", width: 1200, height: 630, alt: "Aevia Plan — AI planner for working students" }] }, twitter: { card: "summary_large_image", title: "Best AI Planners for Working Students", description: "7 compared honestly, prices checked December 2026.", images: ["/opengraph-image"] } };
 const CHECKED = "30 December 2026";
 const QUICK: [string, string, string, string, string][] = [
-  ["Aevia Plan", "Students whose shifts decide their week", "Yes — 15 AI actions/month", "1 month free, then €24/semester, never auto-charged", "Yes — rota-first, with capacity verdict"],
+  ["Aevia Plan", "Students whose shifts decide their week", "Yes — 15 AI planning actions a month", "1 month free, then €24/semester, never auto-charged", "Yes — rota-first, with capacity verdict"],
   ["Motion", "Professionals; students with employer budgets", "No", "No student discount found", "Partially — auto-schedules around meetings"],
   ["Reclaim", "Defending focus time in a work calendar", "Yes — Lite, 1-week range", "50% off Starter for 12 months", "Partially — meeting defence, not rotas"],
   ["MyStudyLife", "Timetable and homework tracking only", "Yes — generous", "Free; Plus $39.99/year", "No"],
@@ -21,7 +21,7 @@ const TOOLS: { name: string; verdict: string; beats: string; choose: string }[] 
 ];
 const FAQ: [string, string][] = [
   ["What is the best AI planner for a student with a part-time job?", "For a week shaped by shifts, Aevia Plan: it treats lectures and work shifts as fixed, places study in the real gaps, checks whether the week fits, and replans when the rota changes. Students pay €24/semester after 1 free month, never auto-charged."],
-  ["Is there a free AI planner for working students?", "Yes. Aevia Plan's Free plan (€0, 15 AI actions a month) and Thynq (free, no signup) both target working students. Reclaim's free Lite plan exists but only plans one week ahead and is built for work calendars."],
+  ["Is there a free AI planner for working students?", "Yes. Aevia Plan's Free plan (€0, 15 AI planning actions a month) and Thynq (free, no signup) both target working students. Reclaim's free Lite plan exists but only plans one week ahead and is built for work calendars."],
   ["Which planner handles work shifts and rotas?", "Aevia Plan and Thynq are built around working students' shifts. Motion and Reclaim auto-schedule around meetings; MyStudyLife, Sunsama and Akiflow do not treat a rota as the frame for the week."],
   ["How much should a student pay for a planner?", "Student budgets differ, but the honest range on this page is €0–€48/year for student-priced options (Aevia Student €24/semester, MyStudyLife Plus $39.99/year) versus $204–$348/year for professional tools (Sunsama, Akiflow, Motion)."],
 ];

@@ -31,6 +31,7 @@ import type { DayRecoveryProposal } from "./recovery";
 import {
   completeFocusSession,
   endFocusSession,
+  logFocusTimeToTasks,
   pauseFocusSession,
   remainingMilliseconds,
   resumeFocusSession,
@@ -494,7 +495,7 @@ export const useStore = create<State>()(persist((set, get) => ({
     if (!state.focusSession) return state;
     if (state.focusSession.status === "running" && remainingMilliseconds(state.focusSession) === 0) {
       const completed = completeFocusSession(state.focusSession);
-      return { focusSession: completed, focusHistory: recordFocusSession(state.focusHistory, completed) };
+      return { focusSession: completed, focusHistory: recordFocusSession(state.focusHistory, completed), tasks: logFocusTimeToTasks(state.tasks, completed) };
     }
     const paused = pauseFocusSession(state.focusSession);
     return paused === state.focusSession ? state : { focusSession: paused };
@@ -503,7 +504,7 @@ export const useStore = create<State>()(persist((set, get) => ({
     if (!state.focusSession) return state;
     if (state.focusSession.status === "paused" && remainingMilliseconds(state.focusSession) === 0) {
       const completed = completeFocusSession({ ...state.focusSession, status: "running", targetEndAt: Date.now(), lastResumedAt: Date.now() });
-      return { focusSession: completed, focusHistory: recordFocusSession(state.focusHistory, completed) };
+      return { focusSession: completed, focusHistory: recordFocusSession(state.focusHistory, completed), tasks: logFocusTimeToTasks(state.tasks, completed) };
     }
     const resumed = resumeFocusSession(state.focusSession);
     return resumed === state.focusSession ? state : { focusSession: resumed };
@@ -512,22 +513,22 @@ export const useStore = create<State>()(persist((set, get) => ({
     if (!state.focusSession) return state;
     const completed = completeFocusSession(state.focusSession);
     if (completed === state.focusSession) return state;
-    return { focusSession: completed, focusHistory: recordFocusSession(state.focusHistory, completed) };
+    return { focusSession: completed, focusHistory: recordFocusSession(state.focusHistory, completed), tasks: logFocusTimeToTasks(state.tasks, completed) };
   }),
   finishFocus: () => set((state) => {
     if (!state.focusSession || (state.focusSession.status !== "running" && state.focusSession.status !== "paused")) return state;
     const completed = completeFocusSession(state.focusSession, Date.now(), true);
-    return { focusSession: completed, focusHistory: recordFocusSession(state.focusHistory, completed) };
+    return { focusSession: completed, focusHistory: recordFocusSession(state.focusHistory, completed), tasks: logFocusTimeToTasks(state.tasks, completed) };
   }),
   endFocus: () => set((state) => {
     if (!state.focusSession) return state;
     if (state.focusSession.status === "running" && remainingMilliseconds(state.focusSession) === 0) {
       const completed = completeFocusSession(state.focusSession);
-      return { focusSession: completed, focusHistory: recordFocusSession(state.focusHistory, completed) };
+      return { focusSession: completed, focusHistory: recordFocusSession(state.focusHistory, completed), tasks: logFocusTimeToTasks(state.tasks, completed) };
     }
     const ended = endFocusSession(state.focusSession);
     if (ended === state.focusSession) return state;
-    return { focusSession: ended, focusHistory: recordFocusSession(state.focusHistory, ended), focusModeOpen: false };
+    return { focusSession: ended, focusHistory: recordFocusSession(state.focusHistory, ended), focusModeOpen: false, tasks: logFocusTimeToTasks(state.tasks, ended) };
   }),
   captureDistraction: (text, category = "thought") => {
     const cleanText = sanitizeThoughtText(text);

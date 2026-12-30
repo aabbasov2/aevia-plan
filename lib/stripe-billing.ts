@@ -460,8 +460,14 @@ export async function resolvePaymentIntentId(
     return refs.storedPaymentIntentId;
   }
   if (refs.subscriptionId) {
+    // Basil (2025-03-31+): Invoice has NO payment_intent field; the PI
+    // lives in invoice.payments, which Stripe only serialises when the
+    // payments expansion is requested. Without expand[]=…payments the
+    // invoice arrives with neither field and resolution ALWAYS fails —
+    // live incident 2026-12-30 (Aziz's first real withdrawal 502'd
+    // payment_intent_unresolved on every attempt).
     const subscription = await fetchStripe(
-      `subscriptions/${encodeURIComponent(refs.subscriptionId)}?expand[]=latest_invoice`,
+      `subscriptions/${encodeURIComponent(refs.subscriptionId)}?expand[]=latest_invoice&expand[]=latest_invoice.payments`,
     ).catch(() => null);
     const latestInvoice = subscription?.latest_invoice;
     if (latestInvoice && typeof latestInvoice === "object") {
@@ -475,12 +481,25 @@ export async function resolvePaymentIntentId(
       if (invoiceMatchesPayment(invoice, refs)) {
         const pi = extractPaymentIntentId(invoice);
         if (pi) return pi;
+        // Expanded payments still missing (older API version on the
+        // account, partial expansion): fetch the invoice directly with
+        // its payments before falling through to the list.
+        const invoiceId = typeof invoice?.id === "string" ? invoice.id : null;
+        if (invoiceId) {
+          const direct = await fetchStripe(
+            `invoices/${encodeURIComponent(invoiceId)}?expand[]=payments`,
+          ).catch(() => null);
+          if (direct && invoiceMatchesPayment(direct, refs)) {
+            const directPi = extractPaymentIntentId(direct);
+            if (directPi) return directPi;
+          }
+        }
       }
       // Latest invoice is some other payment (amount/date mismatch):
       // fall through to the scoped invoice list, do not refund it.
     }
     const invoices = await fetchStripe(
-      `invoices?subscription=${encodeURIComponent(refs.subscriptionId)}&status=paid&limit=5`,
+      `invoices?subscription=${encodeURIComponent(refs.subscriptionId)}&status=paid&limit=5&expand[]=data.payments`,
     ).catch(() => null);
     const fromInvoices = selectPaidInvoicePaymentIntent(invoices, refs);
     if (fromInvoices) return fromInvoices;
@@ -490,7 +509,7 @@ export async function resolvePaymentIntentId(
   }
   if (refs.customerId) {
     const invoices = await fetchStripe(
-      `invoices?customer=${encodeURIComponent(refs.customerId)}&status=paid&limit=5`,
+      `invoices?customer=${encodeURIComponent(refs.customerId)}&status=paid&limit=5&expand[]=data.payments`,
     ).catch(() => null);
     return selectPaidInvoicePaymentIntent(invoices, refs);
   }

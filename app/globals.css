@@ -591,6 +591,12 @@
 .auth-card{pointer-events:auto;width:400px;max-width:100%;background:linear-gradient(165deg,#171719,#121214 60%,#151517);border:1px solid #26262a;border-radius:24px;padding:38px 36px 30px;box-shadow:0 32px 80px rgba(0,0,0,.5),0 4px 18px rgba(0,0,0,.35),inset 0 1px 0 rgba(239,217,168,.14);opacity:0;transform:translateY(16px);transition:opacity 560ms cubic-bezier(.22,1,.36,1),transform 560ms cubic-bezier(.22,1,.36,1);will-change:transform,opacity}
 .auth-card[data-settled="true"]{opacity:1;transform:none}
 .auth-card .text-fg{color:#ede6d6}.auth-card .text-fg-muted{color:#a8a29a}.auth-card .text-fg-subtle{color:#c9c0ae}
+/* The Aevia AI window is a permanently dark floating panel in BOTH themes.
+   Scope the dark token values to it so token-based classes inside resolve
+   dark even when the page is in light mode. The inline panel (no scope)
+   follows the page theme instead. */
+.ai-panel-dark{--bg:#0b0b0d;--surface:#111114;--surface-2:#17171b;--border:rgba(255,255,255,0.06);--border-strong:rgba(255,255,255,0.1);--fg:#ede6d6;--fg-muted:#9a9484;--fg-subtle:#a39d90;--gold:#d8b26a;--gold-soft:rgba(216,178,106,0.14);--gold-strong:#efd9a8;--gold-glow:rgba(239,217,168,0.48);--ring:#d8b26a;--border-input:#6b675f;--danger:#e08f7c;--overlay:rgba(0,0,0,0.55)}
+.ai-panel-dark .btn-gold{color:#0b0b0d}
 .auth-step{animation:auth-step-enter 380ms cubic-bezier(.22,1,.36,1) both}
 @keyframes auth-step-enter{from{opacity:0;transform:translateX(14px)}to{opacity:1;transform:none}}
 .auth-step>*{animation:auth-rise 420ms cubic-bezier(.22,1,.36,1) both}
@@ -734,6 +740,17 @@
  .rail-pill-bg,.rail-pill-label>span,.rail-pill-icon{transition-duration:.01ms!important;transition-delay:0s!important;animation:none!important}
  .rail-pill:hover .rail-pill-icon,.rail-pill:focus-visible .rail-pill-icon{transform:none}
 }
+
+/* Mobile floating dock (direction C, approved 2026-12-30): detached solid
+   bar — layered shadow plus a 1px gold-tinted top highlight. No translucency
+   and no backdrop blur: page content never bleeds through the dock. The
+   active item is gold icon + gold label + a 16px gold rule that slides
+   between items (transform); under reduced motion it appears in place. */
+.mobile-dock{box-shadow:0 18px 44px rgba(0,0,0,.55),0 3px 10px rgba(0,0,0,.5)}
+.light .mobile-dock{box-shadow:0 18px 40px rgba(76,60,32,.28),0 3px 10px rgba(76,60,32,.18)}
+.mobile-dock::before{content:"";position:absolute;top:0;left:22px;right:22px;height:1px;background:linear-gradient(90deg,transparent,rgba(216,178,106,.35),transparent);pointer-events:none}
+.mobile-dock-rule{transition:transform .24s cubic-bezier(.22,.61,.36,1)}
+@media(prefers-reduced-motion:reduce){.mobile-dock-rule{transition:none}}
 
 /* Shared Field (components/ui/Chip.tsx): fieldset/legend group label.
    Legend floats full-width so following controls clear below it,

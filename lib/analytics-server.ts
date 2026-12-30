@@ -41,6 +41,54 @@ export async function recordAiUsage(input: {
   } catch { /* fail-soft */ }
 }
 
+export type AiUsageTotals = { monthUnits: number; dayUnits: number };
+
+/**
+ * Pure: one user's AI allowance usage from ai_usage_counters day rows
+ * (UTC calendar days, `count` = weighted quota units). The durable
+ * counterpart to the volatile quota counter store: rows survive
+ * serverless instance churn, so this is what user-facing allowance
+ * displays must read. Month = current UTC calendar month (matching
+ * the quota periods in lib/ai-quota.ts), day = today UTC.
+ */
+export function summarizeAiUsageRows(
+  rows: Array<{ day: string; count: number }>,
+  now = new Date(),
+): AiUsageTotals {
+  const monthPrefix = now.toISOString().slice(0, 7);
+  const today = now.toISOString().slice(0, 10);
+  let monthUnits = 0;
+  let dayUnits = 0;
+  for (const row of rows) {
+    const units = Number(row.count) || 0;
+    if (typeof row.day === "string" && row.day.startsWith(monthPrefix)) monthUnits += units;
+    if (row.day === today) dayUnits += units;
+  }
+  return { monthUnits, dayUnits };
+}
+
+/**
+ * Durable AI usage totals for one user from ai_usage_counters via the
+ * service-role client (the table is service-role only). Fail-soft:
+ * returns null when analytics is unconfigured or the read fails, so
+ * callers can fall back to the quota counter store.
+ */
+export async function readAiUsageTotals(userId: string, now = new Date()): Promise<AiUsageTotals | null> {
+  if (!userId) return null;
+  try {
+    const admin = analyticsAdmin();
+    if (!admin) return null;
+    const monthStart = `${now.toISOString().slice(0, 7)}-01`;
+    const { data, error } = await admin
+      .from("ai_usage_counters")
+      .select("day,count")
+      .eq("user_id", userId)
+      .gte("day", monthStart);
+    if (error || !data) return null;
+    return summarizeAiUsageRows(data as Array<{ day: string; count: number }>, now);
+  } catch { return null; }
+}
+
 export type ProductEventRow = {
   user_id: string | null; session_id: string; event: string;
   props: Record<string, unknown> | null; created_at: string;

@@ -15,7 +15,8 @@
     "test:focus": "node --experimental-strip-types --test lib/focus-time.test.mts",
     "test:alpha-security": "node scripts/verify-alpha-security.mjs",
     "check": "npm run lint && npm run typecheck && npm test && npm run build",
-    "indexnow": "node scripts/indexnow-ping.mjs"
+    "indexnow": "node scripts/indexnow-ping.mjs",
+    "eval:ai": "node --experimental-strip-types scripts/ai-eval.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

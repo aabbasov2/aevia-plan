@@ -2,7 +2,7 @@
 
 import { aiFetch } from "@/lib/ai-busy";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, CircleHelp, Pause, Play, RotateCcw, Sparkles, Timer, X } from "lucide-react";
+import { Check, Pause, PencilLine, Play, RotateCcw, Sparkles, Timer, X } from "lucide-react";
 import Link from "next/link";
 import { useStore } from "@/lib/store";
 import { AiDisclosure } from "@/components/privacy/AiDisclosure";
@@ -244,24 +244,43 @@ export function FocusWidget({ requestedTaskId, startRequest, onStartRequestHandl
   const sessionsToday = focusHistory.filter((item) => item.kind === "focus" && item.status === "completed" && new Date(item.startedAt).toDateString() === new Date().toDateString());
   const minutesToday = Math.round(sessionsToday.reduce((sum, item) => sum + item.focusedMs, 0) / 60_000);
 
+  // Post-session recap (helpfulness loop, 30 Dec 2026): the immersive
+  // completion state used to say only "saved to <world>" — no time, no
+  // task. Name both: the minutes are also logged on the task itself
+  // (Task.focusedMs) and in the world progress card below.
+  const recapMinutes = session ? Math.max(1, Math.round(session.focusedMs / 60_000)) : 0;
+  const recapMinutesLabel = `${recapMinutes} ${recapMinutes === 1 ? "minute" : "minutes"}`;
+  const worldName = artifactStyle.charAt(0).toUpperCase() + artifactStyle.slice(1);
+  const recapLine = session?.status === "completed"
+    ? session.kind === "focus"
+      ? `You focused ${recapMinutesLabel}${session.taskTitle ? ` on ${session.taskTitle}` : ""} — saved to ${worldName}.`
+      : `Break over — your progress has been saved to ${worldName}.`
+    : session?.status === "ended"
+      ? session.kind === "focus" && session.focusedMs > 0
+        ? `Session saved — ${recapMinutesLabel} focused${session.taskTitle ? ` on ${session.taskTitle}` : ""}.`
+        : "This session was saved."
+      : "Start a session without leaving Focus.";
+
   if (immersive) return <section ref={panelRef} id="today-focus" className="w-full" aria-labelledby="focus-heading">
-    <div className="mx-auto flex min-h-[min(78vh,820px)] w-full flex-col items-center justify-center px-2 py-7 text-center sm:py-5">
+    <div className="mx-auto flex w-full flex-col items-center justify-center px-2 py-6 text-center sm:py-5">
       <p className="text-[10px] font-medium uppercase tracking-[0.28em] text-[#dca75f]">{isBreak ? "A quiet break" : session?.status === "completed" ? "Focus session complete" : "Focus session"}</p>
       <h1 id="focus-heading" className="mt-5 line-clamp-2 max-w-4xl font-serif text-[clamp(32px,4.3vw,54px)] leading-[1.12] tracking-[-0.025em] text-[#f0e6d9]">{isBreak ? "Take a breath" : displayTask ?? "A little room to think"}</h1>
       <p className="mt-3 max-w-2xl truncate text-[clamp(14px,1.5vw,20px)] text-[#c9c0b5]">{starterStep ? `Next step: ${starterStep}` : contextTask?.notes ? `Next step: ${contextTask.notes}` : isBreak ? "Let your mind settle for a moment" : "Stay with this one thing, one step at a time"}</p>
       <div ref={timerRef} tabIndex={-1} className="relative mt-9 flex h-[min(72vw,43vh,430px)] w-[min(72vw,43vh,430px)] min-h-[260px] min-w-[260px] items-center justify-center rounded-full outline-none sm:mt-11 sm:min-h-[320px] sm:min-w-[320px]" role="timer" aria-label={`${session ? timerLabel : `${duration}:00`} remaining`}>
-        <svg viewBox="0 0 112 112" className="absolute inset-0 h-full w-full -rotate-90" aria-hidden="true"><circle cx="56" cy="56" r="53" fill="none" stroke="#a99d8b" strokeOpacity=".19" strokeWidth="1.8"/><circle cx="56" cy="56" r="46" fill="none" stroke="#a99d8b" strokeOpacity=".12" strokeWidth=".35"/><circle cx="56" cy="56" r="53" fill="none" stroke="#e2a655" strokeOpacity=".94" strokeLinecap="round" strokeWidth="1.9" strokeDasharray={2 * Math.PI * 53} strokeDashoffset={session ? 2 * Math.PI * 53 * (1 - progress) : 0} className="transition-[stroke-dashoffset] duration-700 ease-out"/><circle cx="56" cy="3" r="1.4" fill="#f3ca91"/></svg>
+        <div aria-hidden="true" className="absolute inset-0 rounded-full bg-[radial-gradient(circle,rgba(11,11,13,0.5),rgba(11,11,13,0.18)_58%,transparent_74%)]" />
+        <svg viewBox="0 0 112 112" className="absolute inset-0 h-full w-full -rotate-90" aria-hidden="true"><circle cx="56" cy="56" r="53" fill="none" stroke="#a99d8b" strokeOpacity=".34" strokeWidth="2.2"/><circle cx="56" cy="56" r="46" fill="none" stroke="#a99d8b" strokeOpacity=".16" strokeWidth=".35"/><circle cx="56" cy="56" r="53" fill="none" stroke="#e2a655" strokeOpacity=".94" strokeLinecap="round" strokeWidth="1.9" strokeDasharray={2 * Math.PI * 53} strokeDashoffset={session ? 2 * Math.PI * 53 * (1 - progress) : 0} className="transition-[stroke-dashoffset] duration-700 ease-out"/><circle cx="56" cy="3" r="1.4" fill="#f3ca91"/></svg>
         <div className="absolute inset-[6%] rounded-full border border-white/[0.035]" />
         <div className="relative flex flex-col items-center">
           <span className="font-serif text-[clamp(66px,11vw,100px)] leading-none tabular-nums tracking-[-0.055em] text-[#f1e6d8]">{session ? timerLabel : `${String(duration).padStart(2, "0")}:00`}</span>
           <span className="mt-3 text-[10px] font-medium uppercase tracking-[0.32em] text-[#c5b8a7]">{session?.status === "paused" ? "Paused" : "Remaining"}</span>
         </div>
       </div>
-      {active ? <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+      {active ? <><div className="mt-8 flex flex-wrap items-center justify-center gap-3">
         {session?.status === "paused" ? <button type="button" className="inline-flex h-[58px] min-w-[164px] items-center justify-center gap-3 rounded-full bg-gradient-to-br from-[#f2c990] to-[#dca762] px-7 text-[14px] font-medium text-[#17110a] shadow-[0_0_36px_rgba(210,151,82,0.12)] transition hover:brightness-105" onClick={() => void runSessionControl(resume)}><Play size={15} fill="currentColor"/> Resume</button> : <button type="button" className="inline-flex h-[58px] min-w-[164px] items-center justify-center gap-3 rounded-full bg-gradient-to-br from-[#f2c990] to-[#dca762] px-7 text-[14px] font-medium text-[#17110a] shadow-[0_0_36px_rgba(210,151,82,0.12)] transition hover:brightness-105" onClick={() => void runSessionControl(pause)}><Pause size={16} fill="currentColor"/> Pause</button>}
         <button type="button" className="inline-flex h-[58px] min-w-[174px] items-center justify-center gap-3 rounded-full border border-white/[0.15] bg-black/20 px-7 text-[14px] text-[#e1d8cd] transition hover:border-white/25 hover:bg-white/[0.04]" onClick={() => void runSessionControl(end)}><X size={15}/> End session</button>
-      </div> : <div className="mt-8 flex flex-col items-center gap-4">
-        <p className="text-[12px] text-white/60" role="status">{session?.status === "completed" ? `Your progress has been saved to ${artifactStyle.charAt(0).toUpperCase() + artifactStyle.slice(1)}.` : session?.status === "ended" ? "This session was saved." : "Start a session without leaving Focus."}</p>
+      </div>
+      <button type="button" aria-keyshortcuts="Control+J Meta+J" onClick={() => { setCaptureOpen(true); setError(null); }} className="mt-3 inline-flex min-h-11 items-center justify-center gap-2.5 rounded-full border border-white/[0.15] bg-black/20 px-6 text-[13px] font-medium text-[#e1d8cd] transition hover:border-white/25 hover:bg-white/[0.04]"><PencilLine size={15}/> Capture thought</button></> : <div className="mt-8 flex flex-col items-center gap-4">
+        <p className="text-[12px] text-white/60" role="status">{recapLine}</p>
         <div className="flex flex-wrap items-center justify-center gap-2" aria-label="Focus duration">
           {PRESETS.map((minutes) => <button key={minutes} type="button" aria-pressed={duration === minutes} onClick={() => setDuration(minutes)} className={`min-h-11 rounded-full border px-4 text-[12px] transition ${duration === minutes ? "border-[#dca762]/70 bg-[#dca762]/15 text-[#f1e6d8]" : "border-white/[0.15] text-white/60 hover:text-white/90"}`}>{minutes} min</button>)}
         </div>
@@ -273,13 +292,13 @@ export function FocusWidget({ requestedTaskId, startRequest, onStartRequestHandl
       {active && <button type="button" onClick={() => void runSessionControl(finish)} className="mt-2 min-h-8 px-3 text-[10px] text-white/35 transition hover:text-white/70">Complete session</button>}
       <div className="mt-8 w-full max-w-[525px] border-t border-[#d0a16a]/20 pt-5 sm:mt-10">
         <div className="flex items-center justify-center gap-4 text-left">
-          <CircleHelp size={24} strokeWidth={1.5} className="shrink-0 text-[#dca75f]" />
+          <PencilLine size={24} strokeWidth={1.5} className="shrink-0 text-[#dca75f]" />
           <button type="button" aria-keyshortcuts="Control+J Meta+J" onClick={() => { setCaptureOpen(true); setError(null); }} className="min-h-10 text-left">
             <span className="block text-[13px] text-[#eee6dc]">Got a distracting thought?</span><span className="mt-1 block text-[12px] text-white/55">Capture it without leaving Focus.</span>
           </button>
           <span className="ml-3 hidden rounded-lg border border-white/[0.12] px-2.5 py-2 text-[11px] text-white/55 sm:inline-flex">⌘ J</span>
         </div>
-        {captureOpen && <form onSubmit={saveThought} className="mx-auto mt-4 w-full max-w-md rounded-xl border border-white/[0.12] bg-[#111113]/95 p-4 text-left shadow-xl" aria-label="Capture a distraction"><label htmlFor="focus-distraction" className="text-[11px] font-medium text-fg">What’s on your mind?</label><input id="focus-distraction" className="input mt-2 h-10 w-full" autoFocus maxLength={500} placeholder="Save a thought to return to later" value={thought} onChange={(event) => setThought(event.target.value)}/>{error && <p role="alert" className="mt-2 text-[10px] text-[#d39a76]">{error}</p>}<div className="mt-3 flex justify-end gap-2"><button type="button" className="btn h-9" onClick={() => { setCaptureOpen(false); setError(null); }}>Close</button><button type="submit" className="btn btn-gold h-9" disabled={!thought.trim()}>Save thought</button></div></form>}
+        {captureOpen && <form onSubmit={saveThought} className="mx-auto mt-4 w-full max-w-md rounded-xl border border-white/[0.12] bg-[#111113]/95 p-4 text-left shadow-xl" aria-label="Capture thought"><label htmlFor="focus-distraction" className="text-[11px] font-medium text-fg">What’s on your mind?</label><input id="focus-distraction" className="input mt-2 h-10 w-full" autoFocus maxLength={500} placeholder="Save a thought to return to later" value={thought} onChange={(event) => setThought(event.target.value)}/>{error && <p role="alert" className="mt-2 text-[10px] text-[#d39a76]">{error}</p>}<div className="mt-3 flex justify-end gap-2"><button type="button" className="btn h-9" onClick={() => { setCaptureOpen(false); setError(null); }}>Close</button><button type="submit" className="btn btn-gold h-9" disabled={!thought.trim()}>Save thought</button></div></form>}
       </div>
       {(sessionError || lockWarning) && <p role={sessionError ? "alert" : "status"} className="mt-3 text-[10px] text-[#d39a76]">{sessionError ?? "This session is active in another tab."}</p>}
     </div>
@@ -342,7 +361,7 @@ export function FocusWidget({ requestedTaskId, startRequest, onStartRequestHandl
               <div className="min-w-0 flex-1">
                 <p className="truncate text-[12px] font-medium text-fg">{selectedTask?.title ?? "A little room to think"}</p>
                 <p className="mt-0.5 text-[10px] leading-4 text-fg-muted">No pressure to finish everything. Just begin.</p>
-                <button type="button" onClick={() => { setCaptureOpen(true); setError(null); }} className="mt-2 inline-flex min-h-8 items-center gap-1.5 text-[10px] text-gold hover:text-[var(--gold-strong)]"><CircleHelp size={12} /> Capture a distraction</button>
+                <button type="button" onClick={() => { setCaptureOpen(true); setError(null); }} className="mt-2 inline-flex min-h-8 items-center gap-1.5 text-[10px] text-gold hover:text-[var(--gold-strong)]"><PencilLine size={12} /> Capture thought</button>
               </div>
             </div>
             <button type="button" onClick={() => void beginSession()} className="btn btn-gold mt-3 flex h-11 w-full justify-center"><Play size={14} fill="currentColor" /> Start focus</button>
@@ -360,7 +379,7 @@ export function FocusWidget({ requestedTaskId, startRequest, onStartRequestHandl
               <div className="min-w-0 flex-1">
                 <p className="truncate text-[13px] font-medium text-fg">{isBreak ? "Take a breath" : displayTask ?? "Open focus"}</p>
                 <p className="mt-1 text-[10px] text-fg-muted">{session?.status === "paused" ? "Paused · your time is saved." : isBreak ? "Optional break. Your focus time is safe." : `${session?.durationMinutes} minute session · you’re doing fine.`}</p>
-                <button type="button" aria-keyshortcuts="Control+Shift+Space Meta+Shift+Space" onClick={() => { setCaptureOpen(true); setError(null); }} className="mt-2 inline-flex min-h-9 items-center gap-1.5 rounded-lg text-[10px] text-gold hover:text-[var(--gold-strong)]"><CircleHelp size={12} /> Capture a distraction</button>
+                <button type="button" aria-keyshortcuts="Control+Shift+Space Meta+Shift+Space" onClick={() => { setCaptureOpen(true); setError(null); }} className="mt-2 inline-flex min-h-9 items-center gap-1.5 rounded-lg text-[10px] text-gold hover:text-[var(--gold-strong)]"><PencilLine size={12} /> Capture thought</button>
               </div>
             </div>
             <div className="mt-3 flex gap-2">
@@ -376,7 +395,7 @@ export function FocusWidget({ requestedTaskId, startRequest, onStartRequestHandl
         <AiDisclosure className="mt-3" />
         <button type="button" disabled={!contextTask || starterLoading} onClick={() => void getStarterStep()} className="mt-3 inline-flex min-h-9 items-center gap-1.5 text-[10px] text-fg-subtle transition hover:text-fg disabled:cursor-not-allowed disabled:opacity-45"><Sparkles size={12} />{starterLoading ? "Finding a small first step…" : "Help me get started"}</button>
 
-        {captureOpen && <form onSubmit={saveThought} className="mt-3 rounded-xl border border-[var(--gold)]/20 bg-[var(--surface)]/65 p-3" aria-label="Capture a distraction">
+        {captureOpen && <form onSubmit={saveThought} className="mt-3 rounded-xl border border-[var(--gold)]/20 bg-[var(--surface)]/65 p-3" aria-label="Capture thought">
           <label htmlFor="focus-distraction" className="block text-[11px] font-medium text-fg">What’s on your mind?</label>
           <input id="focus-distraction" className="input mt-2 h-10 w-full" autoFocus maxLength={500} placeholder="Remember to reply to my manager…" value={thought} onChange={(event) => setThought(event.target.value)} />
           {error && <p role="alert" className="mt-2 text-[10px] text-[#d39a76]">{error}</p>}

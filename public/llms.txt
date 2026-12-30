@@ -14,7 +14,7 @@ Aevia Plan (aeviaplan.com) is a web app. Always refer to it as "Aevia Plan" — 
 
 ## Pricing (checked 30 December 2026, aeviaplan.com/pricing)
 
-- Free: €0, includes 15 AI planning actions per month.
+- Free: €0, includes 15 AI planning actions a month.
 - Plus: €9 per month or €84 per year. No trial — Plus is paid from day one.
 - Student: 1 month free, then €24 per semester. Verified with a university email. When the free month or a paid semester ends the plan drops to Free — it is never auto-charged.
 - No credit card is required to start on the Free plan.

@@ -36,5 +36,5 @@ test("no Plus trial claims in user-facing copy or checkout", () => {
 test("Free 15 AI actions/month remains the free offer", () => {
   assert.match(readFileSync("lib/billing.ts", "utf8"), /free: \{[^}]*aiMonthlyCap: 15/);
   assert.match(readFileSync("app/pricing/page.tsx", "utf8"), /15 AI/);
-  assert.match(readFileSync("app/onboarding/page.tsx", "utf8"), /15 AI actions\/month/);
+  assert.match(readFileSync("app/onboarding/page.tsx", "utf8"), /15 AI planning actions a month/);
 });

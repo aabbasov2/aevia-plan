@@ -7,3 +7,15 @@ test("usage clamps and unknown stays unknown",()=>{assert.deepEqual(usageSummary
 test("student can pay after free month, not during it",()=>{const during=membershipState({studentVerified:true,studentExpiresAt:"2027-12-29T00:00:00Z",studentFreeUntil:"2027-06-29T00:00:00Z"},now);assert.equal(during.studentFreeActive,true);assert.equal(during.studentCanPay,false);const after=membershipState({studentVerified:true,studentExpiresAt:"2027-12-29T00:00:00Z",studentFreeUntil:"2026-12-01T00:00:00Z"},now);assert.equal(after.effectivePlan,"free");assert.equal(after.studentCanPay,true)});
 
 test("null student dates fail closed; past_due can withdraw",()=>{assert.equal(membershipState({studentVerified:true},now).effectivePlan,"free");const s=membershipState({billingPlan:"plus",billingStatus:"past_due",currentPeriodStart:"2026-12-29T00:00:00Z",currentPeriodEnd:"2027-01-29T00:00:00Z",lastPaidAt:"2026-12-29T00:00:00Z"},now);assert.equal(s.withdrawalEligible,true)});
+
+import { readFileSync } from "node:fs";
+test("withdraw errors surface next to the withdraw control, not only at page top (live 2026-12-30)",()=>{
+  const page=readFileSync(new URL("../components/membership/MembershipPage.tsx",import.meta.url),"utf8");
+  // Dedicated withdraw message state, set from the withdraw call outcome…
+  assert.match(page,/withdrawMsg/);
+  assert.match(page,/key==="withdraw"\)setWithdrawMsg/);
+  // …and rendered inside the withdraw row area (after the Withdraw title).
+  const rowAt=page.indexOf("Withdraw from contract");
+  const alertAt=page.indexOf("withdrawMsg&&",rowAt);
+  assert.ok(rowAt>0&&alertAt>rowAt,"withdraw alert must render within the withdraw row, below its title");
+});

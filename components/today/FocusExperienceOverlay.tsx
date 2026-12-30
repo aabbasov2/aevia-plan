@@ -213,24 +213,31 @@ export function FocusExperienceOverlay() {
         animate={{ opacity: 1, y: 0, scale: 1 }}
         exit={{ opacity: 0, y: -6, scale: 0.995 }}
         transition={{ duration: reduceMotion ? 0.1 : 0.72, delay: reduceMotion ? 0 : 0.04, ease: [0.22, 1, 0.36, 1] }}
-        className="relative z-10 mx-auto flex min-h-dvh w-full flex-col px-5 pb-3 pt-5 sm:px-8 sm:pb-5 sm:pt-7 lg:px-12"
+        className="relative z-10 mx-auto flex min-h-dvh w-full flex-col px-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-5 sm:px-8 sm:pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:pt-7 lg:px-12"
       >
-        <header className="flex items-start justify-between gap-4">
+        {/* Grid, not a flex row: the Next card used to sit inside the
+            clock column at a fixed min(80vw,330px) width, so wordmark +
+            exit + clock + card exceeded the mobile viewport and the
+            card was clipped off the right edge (Aziz, 30 Dec 2026). On
+            mobile the card now takes its own full-width row (inset by
+            the container padding, title truncates); from sm it returns
+            to the right column under the clock. */}
+        <header className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-4">
           <div className="pt-1"><AeviaWordmark size="lg" /></div>
           <div className="flex items-start gap-3 sm:gap-5">
             <div className="pt-1"><button ref={exitRef} type="button" onClick={() => setOpen(false)} className="inline-flex min-h-11 items-center gap-2 rounded-full px-3 text-[11px] text-white/50 transition hover:bg-white/[0.045] hover:text-white/85"><Minimize2 size={13}/> Exit focus</button></div>
             <div className="text-right">
               <p className="font-sans text-[27px] font-light leading-none tabular-nums tracking-[-0.035em] text-[#eee2d2] sm:text-[35px]">{format(now, "HH:mm")}</p>
               <p className="mt-1.5 text-[11px] text-white/55 sm:text-[13px]">{format(now, "EEE, d MMM")}</p>
-              <div className="mt-4 flex min-h-[58px] w-[min(80vw,330px)] items-center gap-3 rounded-2xl border border-white/[0.11] bg-black/20 px-3.5 py-2.5 text-left backdrop-blur-sm sm:mt-5 sm:px-4">
-                <CalendarDays size={22} strokeWidth={1.5} className="shrink-0 text-[#dfa657]" />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-[12px] text-white/90">{nextEvent ? `Next: ${nextEvent.title}` : "No upcoming events"}</p>
-                  <p className="mt-1 text-[10px] text-white/55">{nextEvent ? `Starts at ${format(new Date(nextEvent.start), "HH:mm")} · ${eventCountdown}` : "Your calendar is clear"}</p>
-                </div>
-                {nextEvent && <ChevronRight size={17} className="shrink-0 text-white/50" />}
-              </div>
             </div>
+          </div>
+          <div className="col-span-2 flex min-h-[58px] w-full max-w-[330px] items-center gap-3 justify-self-end rounded-2xl border border-white/[0.11] bg-black/20 px-3.5 py-2.5 text-left backdrop-blur-sm sm:col-span-1 sm:col-start-2 sm:px-4">
+            <CalendarDays size={22} strokeWidth={1.5} className="shrink-0 text-[#dfa657]" />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[12px] text-white/90">{nextEvent ? `Next: ${nextEvent.title}` : "No upcoming events"}</p>
+              <p className="mt-1 truncate text-[10px] text-white/55">{nextEvent ? `Starts at ${format(new Date(nextEvent.start), "HH:mm")} · ${eventCountdown}` : "Your calendar is clear"}</p>
+            </div>
+            {nextEvent && <ChevronRight size={17} className="shrink-0 text-white/50" />}
           </div>
         </header>
         <main className="flex flex-1 flex-col justify-center py-4 sm:py-1">

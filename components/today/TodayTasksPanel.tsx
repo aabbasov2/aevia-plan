@@ -109,13 +109,15 @@ function TaskRow({ task, onToggle, events, onSchedule, onFocus, onEdit, schedule
   const sessions = events.filter((event) => event.taskId === task.id && !event.cancelled).sort((a, b) => a.start.localeCompare(b.start));
   const first = sessions.find((event) => new Date(event.start).getTime() + event.durationMinutes * 60_000 > Date.now()) ?? sessions[0];
   const duration = task.durationMinutes >= 60 ? `${Math.floor(task.durationMinutes / 60)}h${task.durationMinutes % 60 ? ` ${task.durationMinutes % 60}m` : ""}` : `${task.durationMinutes}m`;
+  const focusedMinutes = Math.round((task.focusedMs ?? 0) / 60_000);
+  const focusedSuffix = focusedMinutes >= 1 ? `, ${focusedMinutes}m focused` : "";
   const meta = task.completed
-    ? task.completedAt ? `Done ${format(new Date(task.completedAt), "HH:mm")}` : "Done"
+    ? task.completedAt ? `Done ${format(new Date(task.completedAt), "HH:mm")}${focusedSuffix}` : `Done${focusedSuffix}`
     : first
-      ? `Placed ${format(new Date(first.start), "EEE HH:mm")}, ${duration}${sessions.length > 1 ? `, ${sessions.length} blocks` : ""}`
+      ? `Placed ${format(new Date(first.start), "EEE HH:mm")}, ${duration}${sessions.length > 1 ? `, ${sessions.length} blocks` : ""}${focusedSuffix}`
       : task.deadline
-        ? `Not placed yet, ${duration}, due ${format(new Date(task.deadline), "EEE d MMM")}`
-        : `Not placed yet, ${duration}`;
+        ? `Not placed yet, ${duration}, due ${format(new Date(task.deadline), "EEE d MMM")}${focusedSuffix}`
+        : `Not placed yet, ${duration}${focusedSuffix}`;
   return <div className="grid grid-cols-[26px_minmax(0,1fr)_auto] items-center gap-2 border-b border-[var(--border)] py-3">
     <button className="flex h-6 w-6 items-center justify-center rounded-full text-fg-muted transition hover:text-gold" onClick={onToggle} aria-label={task.completed ? `Reopen ${task.title}` : `Complete ${task.title}`}>
       <RingCheckbox completed={Boolean(task.completed)} size={20} />

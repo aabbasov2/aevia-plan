@@ -31,6 +31,31 @@ export function recordFocusSession(history: FocusSession[], session: FocusSessio
   return [session, ...history.filter((item) => item.id !== session.id)];
 }
 
+/**
+ * Log a finished focus session's time against its task (helpfulness
+ * loop, 30 Dec 2026): before this, completing a session recorded the
+ * session itself but the task never showed a minute of it. Pure and
+ * total-preserving — callers must invoke it exactly once per session,
+ * at the running/paused → completed/ended transition (the store's
+ * transition guards make repeat calls unreachable). Break sessions,
+ * taskless sessions and zero-time sessions are no-ops, as are tasks
+ * that no longer exist. Returns the original array when nothing
+ * changed so zustand subscribers are not churned.
+ */
+export function logFocusTimeToTasks<T extends { id: string; focusedMs?: number }>(
+  tasks: T[],
+  session: FocusSession,
+): T[] {
+  if (session.kind !== "focus" || !session.taskId || session.focusedMs <= 0) return tasks;
+  let changed = false;
+  const next = tasks.map((task) => {
+    if (task.id !== session.taskId) return task;
+    changed = true;
+    return { ...task, focusedMs: (task.focusedMs ?? 0) + session.focusedMs };
+  });
+  return changed ? next : tasks;
+}
+
 export function remainingMilliseconds(session: FocusSession, now = Date.now()): number {
   if (session.status === "paused") return Math.max(0, session.remainingMs ?? 0);
   if (session.status !== "running" || session.targetEndAt === null) return 0;

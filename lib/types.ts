@@ -38,6 +38,8 @@ export type Task = {
   project: ProjectKey;
   notes?: string;
   completedAt?: string;
+  /** Total milliseconds logged against this task by finished focus sessions. */
+  focusedMs?: number;
   /** Idempotency link when a captured thought is converted into this task. */
   sourceDistractionId?: string;
   /** Set on a completed recurring task: id of the spawned next occurrence. */

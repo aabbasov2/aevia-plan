@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160" fill="none">
+  <!-- Arc mascot — canonical (calm state). Gold #D0A747 on transparent. Arc stroke 16, dot = the head/eye. -->
+  <path d="M 30 130 A 90 90 0 0 1 210 130" stroke="#D0A747" stroke-width="16" stroke-linecap="round"/>
+  <circle cx="120" cy="118" r="11" fill="#D0A747"/>
+</svg>

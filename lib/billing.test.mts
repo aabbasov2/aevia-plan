@@ -234,6 +234,60 @@ test("withdrawal PI resolution: subscription PI null falls back to latest invoic
   assert.ok(calls.length >= 1);
 });
 
+test("withdrawal PI resolution: Basil invoices expose the PI only via expanded payments (live 2026-12-30 regression)", async () => {
+  // Model the REAL Basil API: an invoice carries neither payment_intent
+  // (field removed) nor payments (sublist) unless the request expands
+  // payments. The pre-fix resolver never expanded, so every live
+  // subscription withdrawal resolved null -> 502 payment_intent_unresolved
+  // (Aziz's first real Plus purchase, 30 Dec 2026, attempts 13:18/13:24/
+  // 13:25 UTC all failed safe; no refund, no cancel).
+  const basilInvoice = (path: string, expandKey: string) => ({
+    id: "in_basil", status: "paid", amount_paid: 630,
+    ...(path.includes(expandKey)
+      ? { payments: { data: [{ payment: { payment_intent: "pi_basil_live" } }] } }
+      : {}),
+  });
+  const calls: string[] = [];
+  const fetcher = async (path: string) => {
+    calls.push(path);
+    if (path.startsWith("subscriptions/")) {
+      return { id: "sub_live", latest_invoice: basilInvoice(path, "latest_invoice.payments") };
+    }
+    if (path.startsWith("invoices/in_basil")) return basilInvoice(path, "expand[]=payments");
+    if (path.startsWith("invoices?")) {
+      return { data: [basilInvoice(path, "data.payments")] };
+    }
+    return null;
+  };
+  assert.equal(
+    await resolvePaymentIntentId(fetcher, {
+      storedPaymentIntentId: null, subscriptionId: "sub_live", customerId: "cus_live",
+      expectedAmountCents: 630, lastPaidAtIso: new Date().toISOString(),
+    }),
+    "pi_basil_live",
+  );
+  assert.ok(
+    calls.some((p) => p.includes("expand[]=latest_invoice.payments")),
+    `subscription fetch must expand latest_invoice.payments, got: ${calls.join(" | ")}`,
+  );
+  // List fallback must expand data.payments too.
+  const listCalls: string[] = [];
+  const listOnly = async (path: string) => {
+    listCalls.push(path);
+    if (path.startsWith("subscriptions/")) return { id: "sub_live", latest_invoice: "in_basil" };
+    if (path.startsWith("invoices?")) return { data: [basilInvoice(path, "data.payments")] };
+    return null;
+  };
+  assert.equal(
+    await resolvePaymentIntentId(listOnly, { subscriptionId: "sub_live", expectedAmountCents: 630 }),
+    "pi_basil_live",
+  );
+  assert.ok(
+    listCalls.some((p) => p.startsWith("invoices?") && p.includes("expand[]=data.payments")),
+    `invoice list fetch must expand data.payments, got: ${listCalls.join(" | ")}`,
+  );
+});
+
 test("withdrawal refund decision never approves €0 on a paid plan", () => {
   const paid = "2026-12-29T12:00:00Z";
   const day7 = new Date("2027-01-05T12:00:00Z");

@@ -48,7 +48,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <main
           id="main-content"
           tabIndex={-1}
-          className={`min-h-screen min-w-0 overflow-x-hidden pb-20 pt-14 transition-[margin] duration-200 md:pb-0 md:pt-0 ${
+          className={`min-h-screen min-w-0 overflow-x-hidden pb-[calc(86px+env(safe-area-inset-bottom))] pt-14 transition-[margin] duration-200 md:pb-0 md:pt-0 ${
             sidebarHidden ? "md:ml-0" : "md:ml-[76px]"
           }`}
         >
@@ -69,5 +69,5 @@ function FocusReopenButton() {
   const open = useStore((state) => state.focusModeOpen);
   const setOpen = useStore((state) => state.setFocusModeOpen);
   if (!session || open || (session.status !== "running" && session.status !== "paused")) return null;
-  return <button type="button" onClick={() => setOpen(true)} className="fixed bottom-20 right-5 z-40 inline-flex h-11 md:bottom-5 items-center gap-2 rounded-full border border-[var(--gold)]/40 bg-[var(--surface)] px-4 text-[12px] text-fg shadow-xl hover:bg-[var(--surface-2)]"><Focus size={15} className="text-gold"/>Return to focus</button>;
+  return <button type="button" onClick={() => setOpen(true)} className="fixed bottom-[calc(98px+env(safe-area-inset-bottom))] right-5 z-40 inline-flex h-11 md:bottom-5 items-center gap-2 rounded-full border border-[var(--gold)]/40 bg-[var(--surface)] px-4 text-[12px] text-fg shadow-xl hover:bg-[var(--surface-2)]"><Focus size={15} className="text-gold"/>Return to focus</button>;
 }

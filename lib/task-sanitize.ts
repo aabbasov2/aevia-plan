@@ -78,6 +78,14 @@ export function sanitizeTaskInput<T extends Partial<Omit<Task, "id">>>(input: T)
   if (next.focusBlockMinutes !== undefined) {
     next.focusBlockMinutes = clampMinutes(next.focusBlockMinutes, 5, 120, 60);
   }
+  if (next.focusedMs !== undefined) {
+    // Logged focus time is additive history, not user input: keep any
+    // sane positive total (bounded at a year of milliseconds), drop
+    // corrupt values instead of letting them render as negative time.
+    next.focusedMs = typeof next.focusedMs === "number" && Number.isFinite(next.focusedMs) && next.focusedMs > 0
+      ? Math.min(Math.round(next.focusedMs), 31_536_000_000)
+      : undefined;
+  }
   if (next.project !== undefined) next.project = cleanProject(next.project);
   if (next.colorIndex !== undefined) next.colorIndex = cleanColorIndex(next.colorIndex);
   if (next.deadline !== undefined && !validDate(next.deadline)) next.deadline = undefined;

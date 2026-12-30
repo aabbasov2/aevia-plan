@@ -79,11 +79,16 @@ export function buildWelcomeEmail(name?: string | null): WelcomeEmail {
   ];
   const signOff = ["— Aziz", "Founder, Aevia Plan · Tallinn", "", "P.S. Students get their first month free, then €24/semester. We never auto-charge you — if you do nothing, you drop to Free, not into a bill."];
   const text = [greeting, "", ...paragraphs.flatMap((p) => [p, ""]), ...signOff, "", APP_URL].join("\n");
+  // Both parts are generated from the same paragraphs/sign-off above, and
+  // both carry the same link: the text part ends with APP_URL, so the HTML
+  // part ends with the same URL as a real anchor (deliverability + parity
+  // are guarded in lib/welcome-email.test.mts).
   const html = [
     `<div style="display:none;max-height:0;overflow:hidden">${escapeHtml(WELCOME_PREVIEW)}</div>`,
     `<p>${escapeHtml(greeting)}</p>`,
     ...paragraphs.map((p) => `<p>${escapeHtml(p)}</p>`),
     `<p>${signOff.map(escapeHtml).join("<br>")}</p>`,
+    `<p><a href="${APP_URL}">${APP_URL}</a></p>`,
   ].join("\n");
   return { from: WELCOME_FROM, replyTo: WELCOME_REPLY_TO, subject: WELCOME_SUBJECT, html, text };
 }

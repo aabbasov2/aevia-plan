@@ -138,6 +138,12 @@ export async function generateGroqContent(
   const timeoutMs = options.timeoutMs ?? (kind === "vision" ? 25_000 : 12_000);
   let lastError: unknown;
   let spendReserveMicroEur = options.spendReserveMicroEur ?? 0;
+  // Allowance units are recorded once per user action, on the first
+  // billed attempt. Fallback attempts are real provider spend (their
+  // tokens/cost are recorded per attempt below) but must not consume
+  // a second allowance unit — the quota reservation charged exactly
+  // one action, and the usage ledger has to agree with it.
+  let usageUnitsRecorded = false;
 
   for (const [index, model] of models.entries()) {
     const body = JSON.stringify({ ...request, model });
@@ -180,11 +186,12 @@ export async function generateGroqContent(
       });
       if (options.userId) {
         await recordAiUsage({
-          userId: options.userId, units: options.units ?? 1,
+          userId: options.userId, units: usageUnitsRecorded ? 0 : (options.units ?? 1),
           inputTokens: usage?.prompt_tokens ?? 0,
           outputTokens: usage?.completion_tokens ?? 0,
           costMicroEur: recorded?.costMicroEur ?? 0,
         });
+        usageUnitsRecorded = true;
       }
       spendReserveMicroEur = 0;
       options.onSpendRecorded?.();

@@ -47,6 +47,42 @@ test("content: hostile name is stripped/escaped, cannot inject markup", () => {
   assert.equal(welcomeFirstName("x".repeat(80))?.length, 40);
 });
 
+test("deliverability: a real plain-text part always accompanies the HTML", () => {
+  for (const name of ["Maria Silva", undefined, null]) {
+    const email = buildWelcomeEmail(name);
+    assert.equal(typeof email.text, "string");
+    assert.ok(email.text.length > 200, "text part is a full version, not a stub");
+    assert.ok(email.html.length > 0);
+    // Same content in both parts: greeting, core paragraphs, sign-off.
+    for (const fragment of [/I'm Aziz\. I built Aevia/, /Start with one real week/, /— Aziz/, /Founder, Aevia Plan · Tallinn/]) {
+      assert.match(email.text, fragment);
+      assert.match(email.html, fragment);
+    }
+  }
+});
+
+test("deliverability: text and HTML carry the same links", () => {
+  const email = buildWelcomeEmail("Maria Silva");
+  const textLinks = email.text.match(/https?:\/\/[^\s<>"']+/g) ?? [];
+  assert.ok(textLinks.length > 0, "text part links somewhere");
+  for (const link of textLinks) {
+    assert.ok(
+      email.html.includes(`href="${link}"`) || email.html.includes(link),
+      `HTML part must carry the text part's link ${link}`,
+    );
+  }
+  assert.ok(email.html.includes('href="https://aeviaplan.com/today"'));
+  assert.ok(email.text.trimEnd().endsWith("https://aeviaplan.com/today"));
+});
+
+test("deliverability: no promotional vocabulary in either part", () => {
+  const email = buildWelcomeEmail("Maria Silva");
+  const promo = /\b(act now|limited[- ]time|buy now|hurry|% off|discount|sale ends|free trial|don'?t miss|exclusive offer|deal of)\b/i;
+  assert.doesNotMatch(email.text, promo);
+  assert.doesNotMatch(email.html, promo);
+  assert.doesNotMatch(email.subject, promo);
+});
+
 test("idempotency key: stable per user, distinct across users", () => {
   assert.equal(welcomeIdempotencyKey("user-1"), welcomeIdempotencyKey("user-1"));
   assert.equal(welcomeIdempotencyKey(" user-1 "), welcomeIdempotencyKey("user-1"));
@@ -104,6 +140,14 @@ test("send: posts to Resend with auth, idempotency key and exact envelope", asyn
   assert.equal(body.reply_to, "hello@aeviaplan.com");
   assert.match(body.text, /Hi Maria,/);
   assert.match(body.html, /Hi Maria,/);
+  // Both parts are actually sent, non-empty (plain-text alternative is a
+  // deliverability requirement, not an optional extra).
+  assert.ok(typeof body.text === "string" && body.text.length > 200);
+  assert.ok(typeof body.html === "string" && body.html.length > 0);
+  // Transactional welcome mail must NOT carry List-Unsubscribe headers —
+  // those are marketing-only (lib/email-unsubscribe.ts, default off).
+  assert.equal(body.headers, undefined);
+  assert.doesNotMatch(JSON.stringify(body), /List-Unsubscribe/i);
 });
 
 test("send: fail-soft on missing key, provider error and network error", async () => {
