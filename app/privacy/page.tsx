@@ -36,7 +36,8 @@ export default function PrivacyPage() {
       </LegalSection>
 
       <LegalSection title="AI processing">
-        <p>When you use an AI feature, the relevant text and planning context are sent to Groq, our AI model provider, to generate a response. Depending on the feature, that can include task titles and task notes, assistant messages, your stated working hours and preferences, and event titles, start times, durations and kinds — including titles of events synced from Google Calendar (up to 80 events in AI chat and 100 in disruption replan). Event descriptions, attendees and locations are not sent. Calendar screenshots you import are sent to Groq for extraction.</p>
+        <p>When you use an AI feature, the relevant text and planning context are sent to OpenAI, our AI model provider, to generate a response. Depending on the feature, that can include task titles and task notes, assistant messages, your stated working hours and preferences, and event titles, start times, durations and kinds — including titles of events synced from Google Calendar (up to 80 events in AI chat and 100 in disruption replan). Event descriptions, attendees and locations are not sent. Calendar screenshots you import are sent to OpenAI for extraction.</p>
+        <p>Under the OpenAI API terms, data sent through the API is not used to train OpenAI models. OpenAI may keep prompts and responses in abuse-monitoring logs for up to 30 days; Aevia does not store your AI prompts after processing.</p>
         <p>AI suggestions are planning aids and should be reviewed before you rely on them. Do not include secrets or highly sensitive information in tasks, notes or assistant messages.</p>
       </LegalSection>
 
@@ -45,7 +46,7 @@ export default function PrivacyPage() {
         <ul className="list-disc space-y-2 pl-5">
           <li>Supabase — authentication, database hosting, first-party analytics events and the AI-usage ledger.</li>
           <li>Vercel — web application hosting, including IP addresses and technical logs.</li>
-          <li>Groq — AI responses, receiving the planning context described above.</li>
+          <li>OpenAI — AI responses, receiving the planning context described above.</li>
           <li>Stripe — payments, receiving your email, billing details, card details and plan information.</li>
           <li>Cloudflare Turnstile — bot protection on the sign-up and password-reset forms; Cloudflare receives your IP address and browser signals needed to run the security check. This is a security-essential check and runs before any analytics consent choice.</li>
           <li>Resend — transactional email, receiving your account email and name for the welcome email and your university email for student verification codes.</li>

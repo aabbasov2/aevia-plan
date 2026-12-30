@@ -3,7 +3,7 @@ import { requireAiUser } from "@/lib/api-guard";
 import { isJsonObjectText, resolveToday, taskOutputError, validTimeZone } from "@/lib/ai-parse";
 import { reserveAiCall } from "@/lib/ai-quota";
 import { bodyTooLarge } from "@/lib/ai-request";
-import { generateGroqContent } from "@/lib/groq";
+import { generateAiContent } from "@/lib/ai-provider";
 
 export const maxDuration = 30;
 
@@ -67,7 +67,7 @@ function extractCountedTaskDetails(text: string, today: string) {
 export async function POST(request: Request) {
   const guard = await requireAiUser(request);
   if (guard.response) return guard.response;
-  if (!process.env.GROQ_API_KEY) {
+  if (!process.env.OPENAI_API_KEY) {
     return NextResponse.json(
       { error: "Aevia AI is temporarily unavailable. Please try again later." },
       { status: 503 }
@@ -112,7 +112,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const response = await generateGroqContent({
+    const response = await generateAiContent({
       systemInstruction: {
         parts: [{ text: [
           "Prepare a proposal to add new task work to Aevia. Use the current request and conversation history together so a short answer to a follow-up question inherits the original task details.",
@@ -136,7 +136,7 @@ export async function POST(request: Request) {
     if (!response.ok) {
       await reservation.refund();
       const errorBody = await response.json().catch(() => null);
-      console.error("Groq task interpretation failed", response.status, errorBody?.error?.code ?? "unknown");
+      console.error("OpenAI task interpretation failed", response.status, errorBody?.error?.code ?? "unknown");
       return NextResponse.json({ error: "Aevia couldn't interpret that request. Please try again." }, { status: 502 });
     }
 
@@ -208,7 +208,7 @@ export async function POST(request: Request) {
     });
   } catch (error) {
     await reservation.refund();
-    console.error("Groq task interpretation request failed", error instanceof Error ? error.name : "unknown error");
+    console.error("OpenAI task interpretation request failed", error instanceof Error ? error.name : "unknown error");
     return NextResponse.json({ error: "Aevia AI couldn't be reached just now. Please try again." }, { status: 502 });
   }
 }

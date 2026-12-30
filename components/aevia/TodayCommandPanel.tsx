@@ -134,6 +134,7 @@ export function TodayCommandPanel({ onStartFocus, presentation = "inline" }: { o
   const tasks = useStore((state) => state.tasks);
   const events = useStore((state) => state.events);
   const preferences = useStore((state) => state.plannerPreferences);
+  const plannerNotes = useStore((state) => state.plannerNotes);
   const commitPlanPreview = useStore((state) => state.applyPlanPreview);
   const messages = useStore((state) => state.assistantMessages);
   const appendAssistantMessage = useStore((state) => state.appendAssistantMessage);
@@ -317,6 +318,7 @@ export function TodayCommandPanel({ onStartFocus, presentation = "inline" }: { o
             tasks: tasks.slice(0, 80).map((task) => ({ id: task.id, title: task.title, durationMinutes: task.durationMinutes, deadline: task.deadline ?? null, completed: Boolean(task.completed), project: task.project })),
             events: events.filter((item) => !item.cancelled).slice(0, 120).map((item) => ({ title: item.title, start: item.start, durationMinutes: item.durationMinutes, kind: item.kind, taskId: item.taskId ?? null })),
             preferences,
+            plannerNotes: plannerNotes.filter((note) => now.getTime() - note.createdAt < 21 * 86_400_000).map((note) => note.text),
           },
           today: localDateString(now),
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,

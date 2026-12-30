@@ -185,7 +185,7 @@ for (const path of clientFiles) {
 check("SEC-SECRET-01", "secrets", "P0", clientSecretRefs.length ? "FAIL" : "PASS",
   "Client components reference only NEXT_PUBLIC_* env vars",
   clientSecretRefs.length ? clientSecretRefs.join(", ") : `${clientFiles.length} use-client files scanned; no server-secret env names referenced.`,
-  "Never import server modules that read service-role/Stripe/Groq secrets into client components.");
+  "Never import server modules that read service-role/Stripe/OpenAI secrets into client components.");
 check("SEC-SECRET-02", "secrets", "P1",
   has("components/privacy/AnalyticsConsent.tsx", /NEXT_PUBLIC_PLAUSIBLE_SRC/) ? "WARN" : "PASS",
   "Analytics script URL is env-controlled public config",
@@ -206,7 +206,7 @@ try {
 const secretPatterns = [
   ["Stripe secret/restricted key", /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}\b/g],
   ["Stripe webhook secret", /\bwhsec_[A-Za-z0-9]{16,}\b/g],
-  ["Groq/OpenAI-style key", /\b(?:gsk|sk)-[A-Za-z0-9_-]{20,}\b/g],
+  ["OpenAI-style key", /\b(?:gsk|sk)-[A-Za-z0-9_-]{20,}\b/g],
   ["Resend key", /\bre_[A-Za-z0-9_-]{20,}\b/g],
   ["GitHub token", /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b/g],
   ["AWS access key", /\bAKIA[0-9A-Z]{16}\b/g],
@@ -249,10 +249,10 @@ check("SEC-PROMPT-01", "prompt injection", "P1", untrustedMarked.length >= 2 ? "
   `${untrustedMarked.join(", ") || "none"} mention untrusted data; ${aiRoutes.length} AI routes total. Structured output + server validation are the real boundary, not prompt wording.`,
   "Add the untrusted-data instruction to every AI route and keep schema/enum/range validation server-side.");
 check("SEC-PROMPT-02", "prompt injection", "P0",
-  has("lib/groq.ts", /entry\.role === "system" \? "system"/) ? "FAIL" : "PASS",
-  "Groq converter promotes caller-supplied system role",
-  `${lineOf("lib/groq.ts", /entry\.role === "system"/)} maps contents[].role=system to a provider system message. Current routes filter history to user/model, but the shared converter is one future caller away from privilege escalation.`,
-  "In toGroqRequest, map every contents role except model->assistant to user; systemInstruction is the only system source.");
+  has("lib/ai-provider.ts", /entry\.role === "system" \? "system"/) ? "FAIL" : "PASS",
+  "AI provider converter promotes caller-supplied system role",
+  `${lineOf("lib/ai-provider.ts", /entry\.role === "system"/)} maps contents[].role=system to a provider system message. Current routes filter history to user/model, but the shared converter is one future caller away from privilege escalation.`,
+  "In toOpenAiRequest, map every contents role except model->assistant to user; systemInstruction is the only system source.");
 check("SEC-PROMPT-03", "prompt injection", "P1",
   aiRoutes.some((path) => /entry\.role !== "user" && entry\.role !== "model"/.test(sourceText.get(path))) ? "WARN" : "PASS",
   "Client can spoof assistant/model history turns",

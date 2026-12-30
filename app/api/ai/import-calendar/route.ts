@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { requireAiUser } from "@/lib/api-guard";
-import { normalizeImportEvents, resolveToday } from "@/lib/ai-parse";
+import { normalizeImportEvents, normalizeImportExcluded, resolveToday } from "@/lib/ai-parse";
 import { AI_VISION_WEIGHT, reserveAiCall } from "@/lib/ai-quota";
 import { bodyTooLarge } from "@/lib/ai-request";
-import { generateGroqContent } from "@/lib/groq";
+import { generateAiContent } from "@/lib/ai-provider";
 
 export const maxDuration = 60;
 
@@ -11,10 +11,11 @@ const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 
 const INSTRUCTIONS = [
-  "Act as a careful OCR reader for a calendar screenshot. Return JSON only, with an events array. Accuracy matters more than returning many events.",
+  "Act as a careful OCR reader for a calendar screenshot. Return JSON only, with an events array and an excluded array. Accuracy matters more than returning many events.",
   "First identify the weekday/date column headers, the all-day event lane, and the timed grid using its hour labels and horizontal grid lines. Only extract colored blocks whose rectangles are visibly inside the timed grid. Ignore every all-day banner, including multi-day bars, even if it contains a readable title. Never convert an all-day banner into a 09:00-to-17:00 (or other timed) event.",
   "Scan the calendar one date column at a time, from left to right, and inspect each timed-grid block from top to bottom. Include every timed block in each column, including narrow blocks and blocks that overlap other blocks. Transcribe each separate timed block once. Do not infer recurring events, fill gaps, or invent events based on patterns. Preserve readable title text; use a short partial title rather than guessing. If it is unclear whether a block is in the all-day lane or timed grid, omit it rather than assigning a guessed time.",
-  "For each block return: title (string), weekday (full weekday name from its column), dayOfMonth (integer shown in that column header, or null), month (integer 1-12 only if visibly shown, otherwise null), year (integer only if visibly shown, otherwise null), startTime and endTime (24-hour HH:mm), confidence (0-1), and needsReview (boolean). Keep overlapping blocks as separate events. Do not combine neighboring blocks.",
+  "For each block return: title (string), weekday (full weekday name from its column), dayOfMonth (integer shown in that column header, or null), month (integer 1-12 only if visibly shown, otherwise null), year (integer only if visibly shown, otherwise null), startTime and endTime (24-hour HH:mm), confidence (0-1), fieldConfidence (object with title, date, start, duration — each 0-1, your certainty for that specific field, lowered when that field was estimated or partially unreadable), note (a short plain-text observation about this block, e.g. 'title cut off at the column edge' or 'end time estimated from the grid', or an empty string), and needsReview (boolean). Keep overlapping blocks as separate events. Do not combine neighboring blocks.",
+  "Also return an excluded array: every visible item you deliberately did not extract — each all-day banner, multi-day bar, holiday marker, or untimed note — as an object {title, reason} with a short reason such as 'All-day banner — no timed block'. Excluded items must never appear in events; the list exists so the user can see what was skipped and why.",
   "Use the time labels and grid lines to estimate block boundaries to the nearest 15 minutes. Mark needsReview=true for uncertain titles or boundaries, and for any event lasting 4 hours or longer so the user can verify it is a timed block rather than an all-day banner. Return an empty events array only when there are no visible timed blocks.",
   "Do not calculate ISO dates. Aevia will resolve them from the visible weekday/day number and the user's current local date. Do not include all-day banners.",
 ].join(" ");
@@ -41,7 +42,7 @@ export async function POST(request: Request) {
   if (!matchesDeclaredImageType(base64, body.mimeType)) {
     return NextResponse.json({ error: "Choose a PNG, JPG, or WebP calendar screenshot." }, { status: 400 });
   }
-  if (!process.env.GROQ_API_KEY) {
+  if (!process.env.OPENAI_API_KEY) {
     return NextResponse.json({ error: "Aevia AI is temporarily unavailable. Please try again later." }, { status: 503 });
   }
 
@@ -63,9 +64,9 @@ export async function POST(request: Request) {
   }
 
   try {
-    // Qwen vision-only via the shared Groq helper: same fallback, timeout
+    // Screenshot vision via the shared AI provider helper: same retry, timeout
     // and cost recording as every other AI route (no direct fetch here).
-    const response = await generateGroqContent(
+    const response = await generateAiContent(
       {
         systemInstruction: {
           parts: [{ text: `${INSTRUCTIONS}\nUser's current local date: ${today}.` }],
@@ -111,14 +112,17 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Aevia's calendar reader is temporarily unavailable. Please try again in a moment." }, { status: 503 });
     }
     const events = normalizeImportEvents(candidate, today);
-    console.info("Calendar import extraction", { eventCount: events.length });
+    const excluded = normalizeImportExcluded(candidate);
+    console.info("Calendar import extraction", { eventCount: events.length, excludedCount: excluded.length });
     if (!events.length) {
       // Parseable-but-useless (events:[] or nothing resolvable): the
-      // user got no import, so the 3 vision units come back.
+      // user got no import, so the 3 vision units come back. The
+      // excluded list still travels with the error so the UI can show
+      // what was seen and skipped (e.g. only all-day banners).
       await reservation.refund();
-      return NextResponse.json({ error: "No timed events were readable. Try a sharper screenshot with the dates and times visible." }, { status: 422 });
+      return NextResponse.json({ error: "No timed events were readable. Try a sharper screenshot with the dates and times visible.", excluded }, { status: 422 });
     }
-    return NextResponse.json({ events });
+    return NextResponse.json({ events, excluded });
   } catch (error) {
     await reservation.refund();
     console.warn("Calendar import request failed", {

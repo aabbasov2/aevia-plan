@@ -26,17 +26,18 @@ const MICRO_PER_EUR = 1_000_000;
 const DEFAULT_MONTHLY_CEILING_EUR = 50;
 const ALERT_THRESHOLDS = [50, 80, 100] as const;
 
-// USD per 1M tokens, high end of the ranges in the 2026-12-27 provider doc
-// (Groq sources conflicted; conservative = ceiling trips early, not late).
-// Converted at the planning rate €1 = $1.08. Estimates, not invoices —
-// reconcile against the Groq console before raising the ceiling.
-const MODEL_RATES_USD_PER_1M: Record<string, { input: number; output: number }> = {
-  "openai/gpt-oss-120b": { input: 0.33, output: 0.71 },
-  "openai/gpt-oss-20b": { input: 0.17, output: 0.36 },
-  "qwen/qwen3.8-27b": { input: 0.8, output: 4.0 },
-  "qwen/qwen3.6-27b": { input: 0.8, output: 4.0 },
+// USD per 1M tokens, OpenAI list prices verified 2026-12-30
+// (developers.openai.com/api/docs/pricing). Luna cached input is $0.01;
+// EU data residency, if approved later, adds 10% — bump rates then via
+// AI_COST_ESTIMATE_MULTIPLIER=1.1 or edit here. Converted at the planning
+// rate €1 = $1.08. Estimates, not invoices — reconcile against the
+// OpenAI usage dashboard before raising the ceiling.
+const MODEL_RATES_USD_PER_1M: Record<string, { input: number; cachedInput: number; output: number }> = {
+  "gpt-6-luna": { input: 0.10, cachedInput: 0.01, output: 0.50 },
+  "gpt-6.1-terra": { input: 1.0, cachedInput: 0.05, output: 5.0 },
 };
-const FALLBACK_RATE = { input: 0.8, output: 4.0 }; // unknown model: price like Qwen
+// Unknown model: price like Terra (10x Luna) so the ceiling trips early.
+const FALLBACK_RATE = { input: 1.0, cachedInput: 0.05, output: 5.0 };
 const USD_PER_EUR = 1.08;
 
 export function monthlyCeilingEur() {
@@ -77,6 +78,7 @@ export function estimateCostMicroEur(
   model: string,
   inputTokens: number,
   outputTokens: number,
+  cachedInputTokens = 0,
 ) {
   const multiplierRaw = Number(process.env.AI_COST_ESTIMATE_MULTIPLIER);
   const multiplier = Number.isFinite(multiplierRaw) && multiplierRaw > 0 ? multiplierRaw : 1;
@@ -85,7 +87,8 @@ export function estimateCostMicroEur(
     return Math.round((Number.isFinite(flat) && flat > 0 ? flat : 3000) * multiplier);
   }
   const rate = MODEL_RATES_USD_PER_1M[model] ?? FALLBACK_RATE;
-  const usd = (inputTokens * rate.input + outputTokens * rate.output) / 1_000_000;
+  const cached = Math.min(Math.max(cachedInputTokens, 0), inputTokens);
+  const usd = ((inputTokens - cached) * rate.input + cached * rate.cachedInput + outputTokens * rate.output) / 1_000_000;
   return Math.max(1, Math.round((usd / USD_PER_EUR) * MICRO_PER_EUR * multiplier));
 }
 
@@ -268,6 +271,7 @@ export async function recordAiSpend(input: {
   route: string;
   inputTokens?: number;
   outputTokens?: number;
+  cachedInputTokens?: number;
   now?: Date;
   store?: CounterStore;
   alert?: (alert: SpendAlert) => Promise<void> | void;
@@ -282,6 +286,7 @@ export async function recordAiSpend(input: {
     input.model,
     input.inputTokens ?? 0,
     input.outputTokens ?? 0,
+    input.cachedInputTokens ?? 0,
   );
   const deltaMicro = costMicroEur - (input.reservedMicroEur ?? 0);
   try {

@@ -6,7 +6,7 @@ import { reserveAiCall, reserveAnonAiAttempt } from "@/lib/ai-quota";
 import { bodyTooLarge, trustedClientIp, turnstileConfigured, verifyTurnstileToken } from "@/lib/ai-request";
 import { releaseAiSpendReserve, reserveAiSpend } from "@/lib/ai-spend";
 import { resolvePlanId, type PlanId } from "@/lib/billing";
-import { generateGroqContent } from "@/lib/groq";
+import { generateAiContent } from "@/lib/ai-provider";
 import { checkSharedRateLimit } from "@/lib/shared-rate-limit";
 import { storedStudentEmailStillQualifies } from "@/lib/student-verification";
 import { createClient } from "@/lib/supabase/server";
@@ -96,7 +96,7 @@ export async function POST(request: Request) {
   if (!text) return NextResponse.json({ error: "Describe the task first." }, { status: 400 });
   const tz = validTimeZone(body.timeZone);
   const fallback = capEstimate(deterministicEstimate(text, new Date(), tz));
-  if (!process.env.GROQ_API_KEY) return NextResponse.json(fallback);
+  if (!process.env.OPENAI_API_KEY) return NextResponse.json(fallback);
 
   const reservedAt = new Date();
   let userId = "";
@@ -179,7 +179,7 @@ export async function POST(request: Request) {
     refund = async () => { await anon.release(); if (spendRecorded) return; try { await releaseAiSpendReserve(spendReserve, { now: reservedAt, scope: "anon" }); } catch { /* fail-closed */ } };
   }
   try {
-    const response = await generateGroqContent({
+    const response = await generateAiContent({
       systemInstruction: { parts: [{ text: [
         "Estimate how long a working student's task really takes. The user may not give a length — estimating is your job.",
         "Return total durationMinutes (realistic, include research/drafting/editing passes for writing), sessionMinutes 25-90, deadline as ISO datetime in the user's timezone or empty string if none stated, confidence 0-1 (low when vague), and a one-sentence rationale naming your assumption.",

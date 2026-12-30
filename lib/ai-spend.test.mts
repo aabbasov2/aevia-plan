@@ -27,16 +27,18 @@ test("ceiling defaults to €50/month with €5/day burst guard, env overrides",
   delete process.env.AI_DAILY_SPEND_CEILING_EUR;
 });
 
-test("cost estimate: GPT-OSS text far cheaper than Qwen, flat fallback", () => {
+test("cost estimate: Luna far cheaper than Terra, cached input discounted, flat fallback", () => {
   delete process.env.AI_COST_ESTIMATE_MULTIPLIER;
-  const gpt = estimateCostMicroEur("openai/gpt-oss-120b", 2500, 600);
-  const qwen = estimateCostMicroEur("qwen/qwen3.8-27b", 2500, 600);
+  const gpt = estimateCostMicroEur("gpt-6-luna", 2500, 600);
+  const qwen = estimateCostMicroEur("gpt-6.1-terra", 2500, 600);
   assert.ok(gpt > 0 && gpt < qwen / 3, `gpt=${gpt} qwen=${qwen}`);
-  assert.equal(estimateCostMicroEur("openai/gpt-oss-120b", 0, 0), 3000);
-  // Unknown models price conservatively like Qwen.
+  assert.equal(estimateCostMicroEur("gpt-6-luna", 0, 0), 3000);
+  // Fully cached input bills at the cached rate, not the fresh rate.
+  assert.ok(estimateCostMicroEur("gpt-6-luna", 2500, 600, 2500) < gpt);
+  // Unknown models price conservatively like Terra.
   assert.equal(
     estimateCostMicroEur("unknown/model", 2500, 600),
-    estimateCostMicroEur("qwen/qwen3.8-27b", 2500, 600),
+    estimateCostMicroEur("gpt-6.1-terra", 2500, 600),
   );
 });
 
@@ -68,7 +70,7 @@ test("recordAiSpend fires each threshold alert once per month", async () => {
   // Jump straight past 50% (€25) in one recorded call.
   await store.increment("aevia:ai:spend:month:2026-12", 24_999_000, 3600);
   const first = await recordAiSpend({
-    model: "qwen/qwen3.8-27b", route: "import-calendar",
+    model: "gpt-6.1-terra", route: "import-calendar",
     inputTokens: 100_000, outputTokens: 100_000,
     now: NOW, store, alert,
   });
@@ -77,7 +79,7 @@ test("recordAiSpend fires each threshold alert once per month", async () => {
   assert.equal(alerts[0].thresholdPercent, 50);
   // Further spend below 80% does not re-alert 50%.
   await recordAiSpend({
-    model: "openai/gpt-oss-120b", route: "interpret-task",
+    model: "gpt-6-luna", route: "interpret-task",
     inputTokens: 1000, outputTokens: 1000,
     now: NOW, store, alert,
   });
@@ -90,15 +92,15 @@ test("recordAiSpend alert fires when a reserved text call crosses a threshold", 
   const store = createMemoryCounterStore(() => NOW.getTime());
   const alerts: SpendAlert[] = [];
   // €24.995 already spent; a normal reserved text call (reserve €0.01,
-  // actual ~€0.0057) crosses the 50% line (€25). Regression: previous
+  // actual ~€0.0056 on Luna rates) crosses the 50% line (€25). Regression: previous
   // spend was computed as total-minus-delta, adding the reservation back
   // in, so the alert never fired on reserved calls.
   await store.increment("aevia:ai:spend:month:2026-12", 24_995_000, 3600);
   const reserve = await reserveAiSpend({ now: NOW, store });
   assert.equal(reserve.allowed, true);
   const recorded = await recordAiSpend({
-    model: "openai/gpt-oss-120b", route: "interpret-task",
-    inputTokens: 10_000, outputTokens: 4_000,
+    model: "gpt-6-luna", route: "interpret-task",
+    inputTokens: 20_000, outputTokens: 8_000,
     now: NOW, store, alert: (a) => { alerts.push(a); },
     reservedMicroEur: reserve.allowed ? reserve.reserveMicro : 0,
   });

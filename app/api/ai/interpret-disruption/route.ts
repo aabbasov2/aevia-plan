@@ -3,7 +3,7 @@ import { requireAiUser } from "@/lib/api-guard";
 import { isJsonObjectText, resolveToday, validTimeZone, validateDisruption } from "@/lib/ai-parse";
 import { reserveAiCall } from "@/lib/ai-quota";
 import { bodyTooLarge } from "@/lib/ai-request";
-import { generateGroqContent } from "@/lib/groq";
+import { generateAiContent } from "@/lib/ai-provider";
 
 export const maxDuration = 30;
 
@@ -25,7 +25,7 @@ const responseSchema = {
 export async function POST(request: Request) {
   const guard = await requireAiUser(request);
   if (guard.response) return guard.response;
-  if (!process.env.GROQ_API_KEY) {
+  if (!process.env.OPENAI_API_KEY) {
     return NextResponse.json({ error: "Aevia AI is temporarily unavailable. Please try again later." }, { status: 503 });
   }
 
@@ -87,7 +87,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const response = await generateGroqContent({
+    const response = await generateAiContent({
       systemInstruction: {
         parts: [{ text: [
           "Interpret a user's report that their day or week changed, so a calendar can be replanned.",
@@ -111,7 +111,7 @@ export async function POST(request: Request) {
     if (!response.ok) {
       await reservation.refund();
       const errorBody = await response.json().catch(() => null);
-      console.error("Groq disruption interpretation failed", response.status, errorBody?.error?.code ?? "unknown");
+      console.error("OpenAI disruption interpretation failed", response.status, errorBody?.error?.code ?? "unknown");
       return NextResponse.json({ error: "Aevia couldn't interpret that change. Please try again." }, { status: 502 });
     }
 
@@ -130,7 +130,7 @@ export async function POST(request: Request) {
     return NextResponse.json(validation.value);
   } catch (error) {
     await reservation.refund();
-    console.error("Groq disruption request failed", error instanceof Error ? error.name : "unknown error");
+    console.error("OpenAI disruption request failed", error instanceof Error ? error.name : "unknown error");
     return NextResponse.json({ error: "Aevia AI couldn't be reached just now. Please try again." }, { status: 502 });
   }
 }

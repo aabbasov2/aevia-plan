@@ -26,6 +26,11 @@ import { mergeGoogleTombstones, removedGoogleEventIds } from "./calendar-sync";
 import { expandCalendarEventOccurrences } from "./calendar-conflicts";
 import { buildPlan, findLunchStart, MAX_FOCUS_BLOCK_MINUTES, planningWeekStart } from "./planner";
 import { DEFAULT_PLANNER_PREFERENCES } from "./preferences";
+import {
+  applyAdjustmentToPreferences,
+  type PlannerNote,
+  type WeeklyReviewRecord,
+} from "./weekly-review";
 import { calendarEventInterval, findCalendarOverlaps, isBlockingCalendarEvent, type CalendarOverlap } from "./calendar-conflicts";
 import type { DayRecoveryProposal } from "./recovery";
 import {
@@ -149,6 +154,14 @@ type State = {
   deletedGoogleEventIds: string[];
   clearDeletedGoogleEventIds: (confirmedIds: string[]) => void;
   capturedDistractions: CapturedDistraction[];
+  /** Weekly reviews keyed by weekStart (local Monday, YYYY-MM-DD). The
+   * stored record IS the cache: a generated week is never regenerated. */
+  weeklyReviews: Record<string, WeeklyReviewRecord>;
+  saveWeeklyReview: (record: WeeklyReviewRecord) => void;
+  decideWeeklyReviewAdjustment: (weekStart: string, decision: "approved" | "dismissed") => void;
+  dismissWeeklyReviewCard: (weekStart: string) => void;
+  /** Accepted note-type review adjustments; fed to the planner prompt. */
+  plannerNotes: PlannerNote[];
   inboxItems: InboxItem[];
   assistantMessages: AssistantMessage[];
   appendAssistantMessage: (message: Pick<AssistantMessage, "role" | "content">) => void;
@@ -455,6 +468,58 @@ export const useStore = create<State>()(persist((set, get) => ({
     set((s) => ({ deletedGoogleEventIds: s.deletedGoogleEventIds.filter((id) => !confirmed.has(id)) }));
   },
   capturedDistractions: [],
+  weeklyReviews: {},
+  saveWeeklyReview: (record) => set((state) => ({
+    weeklyReviews: { ...state.weeklyReviews, [record.weekStart]: record },
+  })),
+  decideWeeklyReviewAdjustment: (weekStart, decision) => {
+    const state = get();
+    const record = state.weeklyReviews[weekStart];
+    if (!record?.adjustment || record.adjustmentDecision) return;
+    if (decision === "dismissed") {
+      set((s) => ({
+        weeklyReviews: { ...s.weeklyReviews, [weekStart]: { ...record, adjustmentDecision: "dismissed" } },
+      }));
+      return;
+    }
+    const applied = applyAdjustmentToPreferences(state.plannerPreferences, record.adjustment);
+    if (applied) {
+      set((s) => ({
+        plannerPreferences: applied.preferences,
+        weeklyReviews: {
+          ...s.weeklyReviews,
+          [weekStart]: { ...record, adjustmentDecision: "approved", appliedChange: applied.description },
+        },
+      }));
+      return;
+    }
+    // Note-type (or a typed change already at its bound): the accepted
+    // text becomes a standing planner note, surfaced to the planner
+    // prompt for the following weeks.
+    const note: PlannerNote = {
+      id: newUuid(),
+      text: record.adjustment.text,
+      weekStart,
+      createdAt: Date.now(),
+    };
+    set((s) => ({
+      plannerNotes: [...s.plannerNotes, note].slice(-12),
+      weeklyReviews: {
+        ...s.weeklyReviews,
+        [weekStart]: {
+          ...record,
+          adjustmentDecision: "approved",
+          appliedChange: "Saved as a standing note for next week's planning.",
+        },
+      },
+    }));
+  },
+  dismissWeeklyReviewCard: (weekStart) => set((state) => {
+    const record = state.weeklyReviews[weekStart];
+    if (!record) return state;
+    return { weeklyReviews: { ...state.weeklyReviews, [weekStart]: { ...record, cardDismissed: true } } };
+  }),
+  plannerNotes: [],
   inboxItems: [],
   assistantMessages: [],
   appendAssistantMessage: (message) => {

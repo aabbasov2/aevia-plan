@@ -35,7 +35,7 @@ export function AiDisclosure({ storageKey = "aevia-ai-disclosure-dismissed", chi
       <p className="min-w-0 flex-1">
         {children ?? (
           <>
-            Aevia AI sends the text you enter and relevant planning context to <strong className="font-medium text-fg">Groq</strong>, our AI provider, to generate suggestions. Review AI output before relying on it.{" "}
+            Aevia AI sends the text you enter and relevant planning context to <strong className="font-medium text-fg">OpenAI</strong>, our AI provider, to generate suggestions. Review AI output before relying on it.{" "}
           </>
         )}
         <Link href="/privacy" className="font-medium text-gold underline decoration-gold/40 underline-offset-2 hover:decoration-gold">

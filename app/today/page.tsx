@@ -7,6 +7,7 @@ import { useStore } from "@/lib/store";
 import { availableMinutesToday, derivePlanHealth } from "@/lib/plan-health";
 import { TodayTimeline } from "@/components/today/TodayTimeline";
 import { TodayTasksPanel } from "@/components/today/TodayTasksPanel";
+import { WeeklyReviewCard } from "@/components/today/WeeklyReviewCard";
 import { TodayCommandPanel } from "@/components/aevia/TodayCommandPanel";
 import { FocusWidget } from "@/components/today/FocusWidget";
 import { CreateTaskModal } from "@/components/tasks/CreateTaskModal";
@@ -233,6 +234,7 @@ export default function TodayPage() {
         </div>
 
         <div className="flex min-w-0 flex-col gap-6">
+          <WeeklyReviewCard />
           {!focusModeOpen && <FocusWidget requestedTaskId={focusTaskRequest} startRequest={focusStartRequest} onStartRequestHandled={(requestId) => setFocusStartRequest((request) => request?.requestId === requestId ? undefined : request)} />}
           <TodayTasksPanel onFocusTask={(taskId) => { setFocusTaskRequest(taskId); document.getElementById("today-focus")?.scrollIntoView({ behavior: "smooth", block: "center" }); }} />
           <div id="today-command">

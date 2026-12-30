@@ -5,7 +5,9 @@ import {
   commandOutputUseless,
   isEventKind,
   isUsableEstimateOutput,
+  lowConfidenceFields,
   normalizeImportEvents,
+  normalizeImportExcluded,
   resolveImportDate,
   resolveToday,
   sanitizeEstimateDeadline,
@@ -136,4 +138,76 @@ test("turnstile hook: unconfigured passes, configured fails closed", async () =>
   } finally {
     delete process.env.TURNSTILE_SECRET_KEY;
   }
+});
+
+test("import: per-field confidence passes through clamped; falls back to overall", () => {
+  const events = normalizeImportEvents(
+    { events: [
+      { title: "Shift", weekday: "thursday", dayOfMonth: 31, startTime: "09:00", endTime: "10:00", confidence: 0.9,
+        fieldConfidence: { title: 1.4, date: 0.9, start: -0.2, duration: 0.8 } },
+      { title: "Gym", weekday: "thursday", dayOfMonth: 31, startTime: "18:00", endTime: "19:00", confidence: 0.9 },
+    ] },
+    TODAY,
+  );
+  assert.deepEqual(events[0].fieldConfidence, { title: 1, date: 0.9, start: 0, duration: 0.8 });
+  assert.deepEqual(events[1].fieldConfidence, { title: 0.9, date: 0.9, start: 0.9, duration: 0.9 });
+});
+
+test("import: derived fields are downgraded — missing start, zero duration, past date", () => {
+  const events = normalizeImportEvents(
+    { events: [
+      { title: "Mystery", weekday: "thursday", dayOfMonth: 31, startTime: "soon", endTime: "", confidence: 0.95 },
+      { title: "Old", weekday: "monday", dayOfMonth: 28, startTime: "09:00", endTime: "10:00", confidence: 0.95 },
+    ] },
+    TODAY,
+  );
+  assert.equal(events[0].fieldConfidence.start, 0);
+  assert.equal(events[0].fieldConfidence.duration, 0);
+  assert.ok(events[1].fieldConfidence.date <= 0.5, "past date must not carry high date confidence");
+});
+
+test("import: one low field flags review and names the field, even at high overall confidence", () => {
+  const events = normalizeImportEvents(
+    { events: [{ title: "Shift", weekday: "thursday", dayOfMonth: 31, startTime: "09:00", endTime: "10:00", confidence: 0.95,
+      fieldConfidence: { title: 0.95, date: 0.95, start: 0.3, duration: 0.95 } }] },
+    TODAY,
+  );
+  assert.equal(events[0].needsReview, true);
+  assert.deepEqual(lowConfidenceFields(events[0]), ["start"]);
+});
+
+test("import: reader note is trimmed, collapsed and capped; non-string becomes empty", () => {
+  const events = normalizeImportEvents(
+    { events: [
+      { title: "A", weekday: "thursday", dayOfMonth: 31, startTime: "09:00", endTime: "10:00", confidence: 0.9, note: "  title  cut off\n at edge " },
+      { title: "B", weekday: "thursday", dayOfMonth: 31, startTime: "11:00", endTime: "12:00", confidence: 0.9, note: "x".repeat(300) },
+      { title: "C", weekday: "thursday", dayOfMonth: 31, startTime: "13:00", endTime: "14:00", confidence: 0.9, note: 42 },
+    ] },
+    TODAY,
+  );
+  assert.equal(events[0].note, "title cut off at edge");
+  assert.equal(events[1].note.length, 200);
+  assert.equal(events[2].note, "");
+});
+
+test("import excluded: banners listed with reasons; junk dropped, dupes merged, capped", () => {
+  const excluded = normalizeImportExcluded({ excluded: [
+    { title: "New Year's Day", reason: "All-day banner — no timed block" },
+    { title: "  Team   lunch week ", reason: "Multi-day bar" },
+    { title: "new year's day", reason: "all-day banner — no timed block" },
+    { title: "", reason: "no title" },
+    { reason: "title missing" },
+    "not an object",
+    { title: "Payday" },
+  ] });
+  assert.deepEqual(excluded, [
+    { title: "New Year's Day", reason: "All-day banner — no timed block" },
+    { title: "Team lunch week", reason: "Multi-day bar" },
+    { title: "Payday", reason: "Not a timed event" },
+  ]);
+  assert.deepEqual(normalizeImportExcluded({}), []);
+  assert.deepEqual(normalizeImportExcluded({ excluded: "nope" }), []);
+  assert.deepEqual(normalizeImportExcluded(null), []);
+  const many = normalizeImportExcluded({ excluded: Array.from({ length: 30 }, (_, i) => ({ title: `Item ${i}`, reason: "r" })) });
+  assert.equal(many.length, 20);
 });

@@ -9,16 +9,16 @@
 6. RLS proof: scripts/verify-rls.mjs with two throwaway accounts + anon; all user tables + google_calendar_connections deny + billing/student/ai counters.
 
 ## Env (production)
-Supabase URL/publishable, SUPABASE_SERVICE_ROLE_KEY (server only, deletion/Google), GROQ_API_KEY + ZDR/DPA + spend ceiling/alerts, Google client/secret/redirect/encryption key, UPSTASH_REDIS_REST_URL/TOKEN (shared limiter), NEXT_PUBLIC_TURNSTILE_SITE_KEY (CAPTCHA site key; secret goes in Supabase Auth dashboard, not app env), AI_MONTHLY_SPEND_CEILING_EUR (default 50) + AI_SPEND_ALERT_WEBHOOK_URL, NEXT_PUBLIC_PLAUSIBLE_DOMAIN (consent-first), Stripe keys/prices only at paid launch.
+Supabase URL/publishable, SUPABASE_SERVICE_ROLE_KEY (server only, deletion/Google), OPENAI_API_KEY + DPA/ZDR-or-MAM application + spend ceiling/alerts, Google client/secret/redirect/encryption key, UPSTASH_REDIS_REST_URL/TOKEN (shared limiter), NEXT_PUBLIC_TURNSTILE_SITE_KEY (CAPTCHA site key; secret goes in Supabase Auth dashboard, not app env), AI_MONTHLY_SPEND_CEILING_EUR (default 50) + AI_SPEND_ALERT_WEBHOOK_URL, NEXT_PUBLIC_PLAUSIBLE_DOMAIN (consent-first), Stripe keys/prices only at paid launch.
 
 ## Legal/billing external blockers
-Publishable postal address/phone, OÜ vs personal + Wise contract check, lawyer privacy/terms/withdrawal/liability, accountant VAT/OSS, landing footer About/Privacy/Terms/Accessibility/Contact + remove "Join private alpha", Groq ZDR verify + calendar-context minimisation audit.
+Publishable postal address/phone, OÜ vs personal + Wise contract check, lawyer privacy/terms/withdrawal/liability, accountant VAT/OSS, landing footer About/Privacy/Terms/Accessibility/Contact + remove "Join private alpha", OpenAI ZDR/MAM + EU residency eligibility verify + calendar-context minimisation audit.
 
 ## Release gate
 npm run check, preview deploy smoke + auth E2E cross-device, RLS script pass, 5 working-student unassisted test, rollback identified. No ads until activation >=30% signup->first plan and D7 >=20% measured.
 
 ## AI cost/abuse (Patch 4)
 - Caps: Free 15/mo (5/day), Student 150/20, Plus 300/30 fair-use, vision x3, single 10/min AI burst bucket. Counters in Upstash (`aevia:ai:*`); without Upstash env they are per-instance memory — set the env before public signup/ads.
-- Ceiling: `AI_MONTHLY_SPEND_CEILING_EUR` (default €50) + daily guard monthly/10; at 100% AI routes 503, core planning unaffected. Cost estimates use conservative provider-doc rates; reconcile with Groq console. Alerts at 50/80/100% via console + optional webhook — wire a monitored target.
+- Ceiling: `AI_MONTHLY_SPEND_CEILING_EUR` (default €50) + daily guard monthly/10; at 100% AI routes 503, core planning unaffected. Cost estimates use conservative provider-doc rates; reconcile with OpenAI usage dashboard. Alerts at 50/80/100% via console + optional webhook — wire a monitored target.
 - CAPTCHA: Turnstile tokens are single-use and verified by Supabase Auth. Enable Auth -> Bot and Abuse Protection with the Turnstile secret AND set the site key, together. Signup resend-code has no widget (Supabase rate limits cover it); reset resend re-verifies.
 - Tier lookup reads billing_customers/student_verifications (RLS own-row); missing migration/rows = Free caps for everyone.

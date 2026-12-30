@@ -26,7 +26,7 @@ export default function TermsPage() {
         <p>You retain ownership of the tasks, events and other content you add. You give Aevia permission to store, process and display that content only as needed to operate and improve the service, including sending relevant context to AI and calendar providers when you use those features, as described in the Privacy Policy.</p>
       </LegalSection>
       <LegalSection title="Third-party services">
-        <p>Supabase (accounts and data), Vercel (hosting), Groq (AI), Stripe (payments), Resend (transactional email), Upstash (rate-limit counters), Cloudflare Turnstile (bot protection on sign-up and password-reset forms) and Google (sign-in and Calendar, if you connect them) are separate services with their own terms. Aevia is not responsible for outages or changes in those services, but will make reasonable efforts to handle failures gracefully.</p>
+        <p>Supabase (accounts and data), Vercel (hosting), OpenAI (AI), Stripe (payments), Resend (transactional email), Upstash (rate-limit counters), Cloudflare Turnstile (bot protection on sign-up and password-reset forms) and Google (sign-in and Calendar, if you connect them) are separate services with their own terms. Aevia is not responsible for outages or changes in those services, but will make reasonable efforts to handle failures gracefully.</p>
       </LegalSection>
       <LegalSection title="Plans and fees">
         <p>Free costs €0 and needs no card. It includes 15 AI planning actions a month.</p>

@@ -37,7 +37,7 @@ export async function GET(request: Request) {
   const state = membershipState({ billingPlan: billing?.plan, billingStatus: billing?.status, currentPeriodStart: billing?.current_period_start, currentPeriodEnd: billing?.current_period_end, lastPaidAt: billing?.last_paid_at, studentVerified: student?.status === "verified", studentExpiresAt: student?.expires_at, studentFreeUntil: student?.free_semester_ends_at, billingMode: (billingRaw as { billing_mode?: string | null } | null)?.billing_mode, expectedBillingMode: expectedMode, studentDomainValid: storedStudentEmailStillQualifies(student?.university_email) }, now);
   let aiUsed: number | null = null; let dailyUsed: number | null = null;
   // Durable ledger first: ai_usage_counters is written on every billed
-  // AI call (lib/groq.ts -> record_ai_usage) and survives instance
+  // AI call (lib/ai-provider.ts -> record_ai_usage) and survives instance
   // churn. The quota counter store is per-instance memory whenever
   // Upstash is unconfigured, so reading it here showed 0 used after
   // real AI calls served by another instance (Aziz live test 30 Dec).

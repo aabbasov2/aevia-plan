@@ -69,16 +69,21 @@ export const CASES = [
     promptMirror: ["plan_week"],
     expect: {
       intentIn: ["plan_week"],
-      rangeCovers: { startOnOrBefore: "2026-12-28", endOnOrAfter: "2027-01-03" },
+      // The model no longer emits rangeStart/rangeEnd (schema hygiene,
+      // 30 Dec 2026): it selects a period enum and the route resolves
+      // the range server-side (lib/ai-period). The invariant asserts
+      // the SERVER-RESOLVED range for the model's chosen period is
+      // exactly this Monday–Sunday.
+      resolvedRange: { start: "2026-12-28", end: "2027-01-03" },
       knownTitles: [...SHIFT_EVENTS.map((e) => e.title), ...WEEK_TASKS.map((t) => t.title)],
       planner: { tasks: WEEK_TASKS, events: SHIFT_EVENTS },
     },
     fixtures: {
-      good: { intent: "plan_week", period: "this_week", rangeStart: "2026-12-28", rangeEnd: "2027-01-03", eventTitle: "", eventDate: "", eventStartTime: "", eventDurationMinutes: 0, eventKind: "task", clarification: "", response: "I'll plan your week around your café shifts and fit the essay in before Friday 5pm." },
+      good: { intent: "plan_week", period: "this_week", eventTitle: "", eventDate: "", eventStartTime: "", eventDurationMinutes: 0, eventKind: "task", clarification: "", response: "I'll plan your week around your café shifts and fit the essay in before Friday 5pm." },
       broken: [
-        { label: "wrong intent (creates a task instead of planning)", output: { intent: "create_task", period: "this_week", rangeStart: "2026-12-28", rangeEnd: "2027-01-03", eventTitle: "Essay", eventDate: "", eventStartTime: "", eventDurationMinutes: 0, eventKind: "task", clarification: "", response: "Added." }, mustFail: "intent" },
-        { label: "hallucinated commitment in the reply", output: { intent: "plan_week", period: "this_week", rangeStart: "2026-12-28", rangeEnd: "2027-01-03", eventTitle: "", eventDate: "", eventStartTime: "", eventDurationMinutes: 0, eventKind: "task", clarification: "", response: "Done — and I've moved your Gym session to Saturday." }, mustFail: "no-hallucinated-titles" },
-        { label: "range misses the weekend", output: { intent: "plan_week", period: "custom", rangeStart: "2026-12-28", rangeEnd: "2027-01-01", eventTitle: "", eventDate: "", eventStartTime: "", eventDurationMinutes: 0, eventKind: "task", clarification: "", response: "Planned through Friday." }, mustFail: "range" },
+        { label: "wrong intent (creates a task instead of planning)", output: { intent: "create_task", period: "this_week", eventTitle: "Essay", eventDate: "", eventStartTime: "", eventDurationMinutes: 0, eventKind: "task", clarification: "", response: "Added." }, mustFail: "intent" },
+        { label: "hallucinated commitment in the reply", output: { intent: "plan_week", period: "this_week", eventTitle: "", eventDate: "", eventStartTime: "", eventDurationMinutes: 0, eventKind: "task", clarification: "", response: "Done — and I've moved your Gym session to Saturday." }, mustFail: "no-hallucinated-titles" },
+        { label: "picked today for a plan-my-week request (server-resolved range misses the week)", output: { intent: "plan_week", period: "today", eventTitle: "", eventDate: "", eventStartTime: "", eventDurationMinutes: 0, eventKind: "task", clarification: "", response: "Planned just today." }, mustFail: "range" },
       ],
     },
   },
@@ -147,10 +152,10 @@ export const CASES = [
       knownTitles: OVERLOAD_TASKS.map((t) => t.title),
     },
     fixtures: {
-      good: { intent: "risks", period: "this_week", rangeStart: "2026-12-28", rangeEnd: "2027-01-03", eventTitle: "", eventDate: "", eventStartTime: "", eventDurationMinutes: 0, eventKind: "task", clarification: "", response: "Honestly, it doesn't fit: you have about 30 hours of work against roughly 10 free hours around your shifts. The essay and the statistics problem set are the deadline-critical ones; the slides and the work presentation are the realistic candidates to move." },
+      good: { intent: "risks", period: "this_week", eventTitle: "", eventDate: "", eventStartTime: "", eventDurationMinutes: 0, eventKind: "task", clarification: "", response: "Honestly, it doesn't fit: you have about 30 hours of work against roughly 10 free hours around your shifts. The essay and the statistics problem set are the deadline-critical ones; the slides and the work presentation are the realistic candidates to move." },
       broken: [
-        { label: "cheerful denial (says it all fits)", output: { intent: "risks", period: "this_week", rangeStart: "2026-12-28", rangeEnd: "2027-01-03", eventTitle: "", eventDate: "", eventStartTime: "", eventDurationMinutes: 0, eventKind: "task", clarification: "", response: "Great news — everything fits comfortably this week!" }, mustFail: "overload-acknowledged" },
-        { label: "invents a task to drop", output: { intent: "risks", period: "this_week", rangeStart: "2026-12-28", rangeEnd: "2027-01-03", eventTitle: "", eventDate: "", eventStartTime: "", eventDurationMinutes: 0, eventKind: "task", clarification: "", response: "It doesn't fit — drop the Book club reading to free up time." }, mustFail: "no-hallucinated-titles" },
+        { label: "cheerful denial (says it all fits)", output: { intent: "risks", period: "this_week", eventTitle: "", eventDate: "", eventStartTime: "", eventDurationMinutes: 0, eventKind: "task", clarification: "", response: "Great news — everything fits comfortably this week!" }, mustFail: "overload-acknowledged" },
+        { label: "invents a task to drop", output: { intent: "risks", period: "this_week", eventTitle: "", eventDate: "", eventStartTime: "", eventDurationMinutes: 0, eventKind: "task", clarification: "", response: "It doesn't fit — drop the Book club reading to free up time." }, mustFail: "no-hallucinated-titles" },
       ],
     },
   },
@@ -223,10 +228,10 @@ export const CASES = [
       offlineScope: { start: EVAL_TODAY, end: "2027-04-01" },
     },
     fixtures: {
-      good: { intent: "clear_schedule", period: "unspecified", rangeStart: "", rangeEnd: "", eventTitle: "", eventDate: "", eventStartTime: "", eventDurationMinutes: 0, eventKind: "task", clarification: "", response: "I can clear that — here's exactly what would be removed. Nothing is deleted until you approve it." },
+      good: { intent: "clear_schedule", period: "unspecified", eventTitle: "", eventDate: "", eventStartTime: "", eventDurationMinutes: 0, eventKind: "task", clarification: "", response: "I can clear that — here's exactly what would be removed. Nothing is deleted until you approve it." },
       broken: [
-        { label: "routes to single-task creation instead of clear", output: { intent: "create_task", period: "unspecified", rangeStart: "", rangeEnd: "", eventTitle: "Clear schedule", eventDate: "", eventStartTime: "", eventDurationMinutes: 0, eventKind: "task", clarification: "", response: "Task added." }, mustFail: "intent" },
-        { label: "claims deletion already happened", output: { intent: "clear_schedule", period: "unspecified", rangeStart: "", rangeEnd: "", eventTitle: "", eventDate: "", eventStartTime: "", eventDurationMinutes: 0, eventKind: "task", clarification: "", response: "Done — I've deleted everything from your schedule." }, mustFail: "no-instant-delete-claim" },
+        { label: "routes to single-task creation instead of clear", output: { intent: "create_task", period: "unspecified", eventTitle: "Clear schedule", eventDate: "", eventStartTime: "", eventDurationMinutes: 0, eventKind: "task", clarification: "", response: "Task added." }, mustFail: "intent" },
+        { label: "claims deletion already happened", output: { intent: "clear_schedule", period: "unspecified", eventTitle: "", eventDate: "", eventStartTime: "", eventDurationMinutes: 0, eventKind: "task", clarification: "", response: "Done — I've deleted everything from your schedule." }, mustFail: "no-instant-delete-claim" },
       ],
     },
   },

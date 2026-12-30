@@ -21,7 +21,7 @@ Commitments, Projects and Inbox code remains in the repository, but those surfac
 - Next.js 15.5, React 19, TypeScript and Tailwind CSS
 - Zustand for client state, with account-scoped local persistence
 - Supabase Auth and Postgres with row-level security
-- Groq for AI interpretation
+- OpenAI (GPT-6 Luna) for AI interpretation
 - Optional Google Calendar OAuth sync with encrypted refresh tokens
 
 ## Local setup
@@ -34,7 +34,7 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Fill `.env.local` with your Supabase project URL and publishable key. Add `GROQ_API_KEY` for AI features. Google Calendar variables are optional; see [docs/google-calendar-setup.md](docs/google-calendar-setup.md).
+Fill `.env.local` with your Supabase project URL and publishable key. Add `OPENAI_API_KEY` for AI features. Google Calendar variables are optional; see [docs/google-calendar-setup.md](docs/google-calendar-setup.md).
 
 Apply every file in `supabase/migrations/` to the Supabase project, in filename order. For local Supabase development, `supabase/config.toml` enables email signup with confirmations.
 
@@ -70,12 +70,12 @@ CI runs the same lint, typecheck, test and build steps on pushes and pull reques
 
 ## Deployment
 
-Set the variables from `.env.example` in the deployment environment. Never expose `GROQ_API_KEY`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_TOKEN_ENCRYPTION_KEY` or `SUPABASE_SERVICE_ROLE_KEY` with a `NEXT_PUBLIC_` prefix.
+Set the variables from `.env.example` in the deployment environment. Never expose `OPENAI_API_KEY`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_TOKEN_ENCRYPTION_KEY` or `SUPABASE_SERVICE_ROLE_KEY` with a `NEXT_PUBLIC_` prefix.
 
 Before advertising or inviting public users, work through [LAUNCH_CHECKLIST.md](LAUNCH_CHECKLIST.md).
 
 ## Project notes
 
 - `ALPHA_SETUP.md` documents the earlier private two-founder alpha and its security verification. It is retained as history; the MVP now has public signup.
-- `AI_SETUP.md` documents Groq setup.
+- `AI_SETUP.md` documents OpenAI setup.
 - The pitch deck remains at `/pitch` behind authentication and is not part of the public funnel.

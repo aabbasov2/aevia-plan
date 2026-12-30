@@ -18,6 +18,7 @@ import { CalendarImportModal } from "./CalendarImportModal";
 import { ConflictReplanPanel } from "./ConflictReplanPanel";
 import { useEscapeClose } from "@/components/ui/useEscapeClose";
 import { findCalendarOverlaps, findCalendarTransitionWarnings } from "@/lib/calendar-conflicts";
+import { buildImportUndoPlan } from "@/lib/import-batch";
 import { isEditableEventTarget, shouldHandleCalendarShortcut } from "@/lib/calendar-keyboard";
 
 const OVERLAP_RENDER_LIMIT = 50;
@@ -48,6 +49,7 @@ export function WeeklyCalendar() {
   const createTask = useStore((state) => state.createTask);
   const updateEvent = useStore((state) => state.updateEvent);
   const deleteEvents = useStore((state) => state.deleteEvents);
+  const removeTask = useStore((state) => state.removeTask);
   const setEventsCancelled = useStore((state) => state.setEventsCancelled);
   const previewConflictReplan = useStore((state) => state.previewConflictReplan);
   const applyConflictReplan = useStore((state) => state.applyConflictReplan);
@@ -404,6 +406,14 @@ export function WeeklyCalendar() {
           addEvents(linkedEvents);
           const importedWeeks = new Set(linkedEvents.map((event) => weekStart(new Date(event.start)).getTime()));
           for (const weekMs of importedWeeks) ensureLunchEvents(weekMs);
+        }}
+        onUndoImport={(batchId) => {
+          // Whole-batch undo through the standard delete paths: events via
+          // deleteEvents (Google tombstones included), import-created
+          // tasks via removeTask.
+          const plan = buildImportUndoPlan(events, batchId);
+          if (plan.eventIds.length) deleteEvents(plan.eventIds);
+          plan.taskIds.forEach((taskId) => removeTask(taskId));
         }}
       />
       <EventEditorModal eventId={selectedEventId} onClose={() => setSelectedEventId(null)} />

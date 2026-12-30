@@ -74,6 +74,13 @@ const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "frida
 export const IMPORT_PAST_WINDOW_DAYS = 14;
 export const IMPORT_FUTURE_WINDOW_DAYS = 62;
 
+export type ImportFieldConfidence = {
+  title: number;
+  date: number;
+  start: number;
+  duration: number;
+};
+
 export type ExtractedImportEvent = {
   title: string;
   date: string;
@@ -81,8 +88,60 @@ export type ExtractedImportEvent = {
   durationMinutes: number;
   kind: AiEventKind;
   confidence: number;
+  /** Per-field certainty (0-1) so the confirm UI can flag exactly which
+   * field to check instead of a blanket "uncertain" on the whole event. */
+  fieldConfidence: ImportFieldConfidence;
+  /** Short raw reader observation about this block ("" when none). */
+  note: string;
   needsReview: boolean;
 };
+
+/** Below this, a field is flagged in the confirm UI with a gold seam. */
+export const LOW_CONFIDENCE_THRESHOLD = 0.65;
+
+export function lowConfidenceFields(
+  event: ExtractedImportEvent,
+): Array<keyof ImportFieldConfidence> {
+  return (Object.keys(event.fieldConfidence) as Array<keyof ImportFieldConfidence>)
+    .filter((field) => event.fieldConfidence[field] < LOW_CONFIDENCE_THRESHOLD);
+}
+
+export type ExcludedImportItem = {
+  title: string;
+  reason: string;
+};
+
+/**
+ * Items the reader saw but deliberately did not extract (all-day banners,
+ * multi-day bars, untimed notes). Surfaced in the confirm UI so a skipped
+ * item is a visible decision, not a silent omission. Untrusted model
+ * output: titles/reasons are clamped, junk dropped, duplicates merged.
+ */
+export function normalizeImportExcluded(value: unknown): ExcludedImportItem[] {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return [];
+  const excluded = (value as Record<string, unknown>).excluded;
+  if (!Array.isArray(excluded)) return [];
+  const seen = new Set<string>();
+  const items: ExcludedImportItem[] = [];
+  for (const raw of excluded.slice(0, 40)) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const record = raw as Record<string, unknown>;
+    const title = typeof record.title === "string"
+      ? record.title.trim().replace(/\s+/g, " ").slice(0, 180)
+      : "";
+    if (!title) continue;
+    const reasonText = typeof record.reason === "string"
+      ? record.reason.trim().replace(/\s+/g, " ").slice(0, 200)
+      : "";
+    const reason = reasonText || "Not a timed event";
+    const key = `${title.toLowerCase()}|${reason.toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    items.push({ title, reason });
+    if (items.length >= 20) break;
+  }
+  return items;
+}
 
 function extractDay(value: unknown): number | null {
   if (typeof value === "number" && Number.isInteger(value)) return value;
@@ -187,6 +246,27 @@ export function normalizeImportEvents(value: unknown, today: string): ExtractedI
     const confidenceValue = record.confidence;
     const hasConfidence = typeof confidenceValue === "number" && Number.isFinite(confidenceValue);
     const confidence = hasConfidence ? Math.max(0, Math.min(1, confidenceValue)) : 0;
+    // Per-field certainty: model-supplied when present (clamped), else the
+    // overall confidence, then locally downgraded where the value is
+    // derived rather than read (weekday-only date, missing start, or a
+    // duration we could not compute) so the flag points at the real gap.
+    const clamp01 = (value: unknown, fallback: number) =>
+      typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : fallback;
+    const rawFields = record.fieldConfidence && typeof record.fieldConfidence === "object" && !Array.isArray(record.fieldConfidence)
+      ? record.fieldConfidence as Record<string, unknown>
+      : {};
+    const fieldConfidence: ImportFieldConfidence = {
+      title: clamp01(rawFields.title, confidence),
+      date: clamp01(rawFields.date, confidence),
+      start: clamp01(rawFields.start, confidence),
+      duration: clamp01(rawFields.duration, confidence),
+    };
+    if (!startTime) fieldConfidence.start = 0;
+    if (durationMinutes === 0) fieldConfidence.duration = 0;
+    if (resolved.past) fieldConfidence.date = Math.min(fieldConfidence.date, 0.5);
+    const note = typeof record.note === "string"
+      ? record.note.trim().replace(/\s+/g, " ").slice(0, 200)
+      : "";
     return [{
       title: record.title.trim().replace(/\s+/g, " ").slice(0, 180),
       date: resolved.date,
@@ -194,7 +274,10 @@ export function normalizeImportEvents(value: unknown, today: string): ExtractedI
       durationMinutes,
       kind: inferImportKind(record.title, record.kind),
       confidence,
-      needsReview: record.needsReview === true || resolved.past || !startTime || durationMinutes === 0 || !hasConfidence || confidence < 0.65 || durationMinutes >= 240,
+      fieldConfidence,
+      note,
+      needsReview: record.needsReview === true || resolved.past || !startTime || durationMinutes === 0 || !hasConfidence || confidence < LOW_CONFIDENCE_THRESHOLD || durationMinutes >= 240
+        || Object.values(fieldConfidence).some((value) => value < LOW_CONFIDENCE_THRESHOLD),
     }];
   });
 }

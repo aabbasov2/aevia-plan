@@ -38,7 +38,7 @@ test("billing status route reads the durable ledger before the counter store", (
 });
 
 test("provider wrapper records allowance units once per call, not per billed attempt", () => {
-  const provider = readFileSync(new URL("./groq.ts", import.meta.url), "utf8");
+  const provider = readFileSync(new URL("./ai-provider.ts", import.meta.url), "utf8");
   assert.match(provider, /usageUnitsRecorded \? 0 : \(options\.units \?\? 1\)/);
   // Tokens/cost still recorded per attempt (real spend), units are not.
   assert.match(provider, /let usageUnitsRecorded = false;/);

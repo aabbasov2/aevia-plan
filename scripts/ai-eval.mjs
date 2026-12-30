@@ -41,6 +41,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CASES, RUBRIC, EVAL_TODAY, EVAL_TIMEZONE, EVAL_NOW_ISO, SHIFT_EVENTS, WEEK_TASKS } from "./ai-eval-battery.mjs";
+import { resolvePeriod } from "../lib/ai-period.ts";
 
 const root = process.cwd();
 const args = new Set(process.argv.slice(2));
@@ -94,9 +95,21 @@ function runCaseInvariants(evalCase, source, output) {
     case "interpret-command": {
       const intents = exp.intentIn ?? [];
       if (intents.length) record(id, source, "intent", intents.includes(output.intent), `intent=${output.intent}, expected one of ${intents.join("/")}`);
-      if (exp.rangeCovers) {
-        const ok = output.rangeStart && output.rangeStart <= exp.rangeCovers.startOnOrBefore && output.rangeEnd && output.rangeEnd >= exp.rangeCovers.endOnOrAfter;
-        record(id, source, "range", Boolean(ok), `range=${output.rangeStart}..${output.rangeEnd}`);
+      if (exp.resolvedRange) {
+        // The model no longer emits rangeStart/rangeEnd (schema hygiene,
+        // 30 Dec 2026 — the Luna eval failed exactly there): it picks a
+        // period enum and the route resolves the range server-side via
+        // lib/ai-period. Provider/fixture outputs are checked through
+        // that same resolver; http outputs ARE the route response, so
+        // their server-resolved range fields are checked directly.
+        let resolved = null;
+        if (source === "http") {
+          if (output.rangeStart && output.rangeEnd) resolved = { start: output.rangeStart, end: output.rangeEnd };
+        } else if (typeof output.period === "string") {
+          resolved = resolvePeriod(output.period, EVAL_TODAY, output.intent);
+        }
+        const ok = resolved !== null && resolved.start === exp.resolvedRange.start && resolved.end === exp.resolvedRange.end;
+        record(id, source, "range", ok, `period=${output.period ?? "(route response)"} resolved=${resolved ? `${resolved.start}..${resolved.end}` : "null"}, expected ${exp.resolvedRange.start}..${exp.resolvedRange.end}`);
       }
       if (exp.mustAcknowledgeOverload) {
         const text = String(output.response ?? "");

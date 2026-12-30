@@ -71,6 +71,11 @@ export type CalendarEvent = {
   googleUpdatedAt?: string;
   /** Stable ICS identity (UID + occurrence) for re-import dedupe. */
   icsUid?: string;
+  /** Human-readable provenance for imported events (e.g. "rota-photo import"). */
+  importSource?: string;
+  /** Batch id shared by every event created by one import approval, so the
+   * whole set can be undone as one through the standard delete paths. */
+  importBatchId?: string;
   title: string;
   /** ISO datetime for start */
   start: string;

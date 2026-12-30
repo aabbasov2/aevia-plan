@@ -2,15 +2,19 @@
 
 import { aiFetch } from "@/lib/ai-busy";
 import { useMemo, useRef, useState } from "react";
-import { CalendarDays, Check, ChevronLeft, ChevronRight, FileImage, FileText, ImagePlus, LoaderCircle, Sparkles, Upload, X } from "lucide-react";
+import { CalendarDays, Check, ChevronLeft, ChevronRight, FileImage, FileText, ImagePlus, LoaderCircle, Plus, Sparkles, Trash2, Undo2, Upload, X } from "lucide-react";
 import { AiDisclosure } from "@/components/privacy/AiDisclosure";
 import { addDays, addMonths, subDays } from "date-fns";
 import type { CalendarEvent } from "@/lib/types";
+import { LOW_CONFIDENCE_THRESHOLD } from "@/lib/ai-parse";
+import { createImportBatchId, ROTA_PHOTO_IMPORT_SOURCE } from "@/lib/import-batch";
 import { calendarEventInterval, findCalendarOverlaps } from "@/lib/calendar-conflicts";
 import { markIcsImportSelection, parseIcsCalendarDetailed } from "@/lib/ics-import";
+import { ImportWeekOverlay } from "./ImportWeekOverlay";
 import { useEscapeClose } from "@/components/ui/useEscapeClose";
 
 type ImportKind = Extract<CalendarEvent["kind"], "meeting" | "task" | "focus">;
+type FieldConfidence = { title: number; date: number; start: number; duration: number };
 type ExtractedEvent = {
   id: string;
   title: string;
@@ -19,6 +23,10 @@ type ExtractedEvent = {
   durationMinutes: number;
   kind: ImportKind;
   confidence: number;
+  /** Screenshot imports only: per-field certainty from the reader. */
+  fieldConfidence?: FieldConfidence;
+  /** Screenshot imports only: the reader's raw observation, if any. */
+  note?: string;
   needsReview: boolean;
   selected: boolean;
   allDay?: boolean;
@@ -40,11 +48,15 @@ const KIND_LABELS: Record<ImportKind, string> = { meeting: "Meeting", task: "Tas
 const ACCEPTED_TYPES = ["image/png", "image/jpeg", "image/webp"];
 const MAX_FILE_SIZE = 8 * 1024 * 1024;
 
-export function CalendarImportModal({ open, onClose, events, onImport }: {
+export function CalendarImportModal({ open, onClose, events, onImport, onUndoImport }: {
   open: boolean;
   onClose: () => void;
   events: CalendarEvent[];
   onImport: (events: Array<Omit<CalendarEvent, "id">>) => void;
+  /** Undo one approved screenshot-import batch through the store's
+   * standard delete paths. Optional: without it the success step simply
+   * offers no undo. */
+  onUndoImport?: (batchId: string) => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const icsInputRef = useRef<HTMLInputElement>(null);
@@ -60,6 +72,11 @@ export function CalendarImportModal({ open, onClose, events, onImport }: {
   const [rangeStart, setRangeStart] = useState(() => toLocalDateValue(new Date()));
   const [rangeEnd, setRangeEnd] = useState(() => toLocalDateValue(subDays(addMonths(new Date(), 1), 1)));
   const [rangePreset, setRangePreset] = useState<string | null>("month");
+  const [excluded, setExcluded] = useState<Array<{ title: string; reason: string }>>([]);
+  const [sourceKind, setSourceKind] = useState<"screenshot" | "ics">("screenshot");
+  const [lastBatchId, setLastBatchId] = useState("");
+  const [importedCount, setImportedCount] = useState(0);
+  const [importUndone, setImportUndone] = useState(false);
 
   const selectedItems = useMemo(() => items.filter((item) => item.selected), [items]);
   const missingDetails = selectedItems.some((item) =>
@@ -130,6 +147,7 @@ export function CalendarImportModal({ open, onClose, events, onImport }: {
   function reset() {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     setStep("upload"); setFile(null); setPreviewUrl(""); setItems([]); setBusy(false); setError(""); setImportNotice(""); setOverlapsAcknowledged(false);
+    setExcluded([]); setLastBatchId(""); setImportedCount(0); setImportUndone(false);
   }
   function close() { reset(); onClose(); }
 
@@ -166,6 +184,8 @@ export function CalendarImportModal({ open, onClose, events, onImport }: {
 
   async function analyzeIcs(nextFile: File) {
     setError("");
+    setSourceKind("ics");
+    setExcluded([]);
     setOverlapsAcknowledged(false);
     const start = parseLocalDateInput(rangeStart);
     const end = parseLocalDateInput(rangeEnd);
@@ -208,6 +228,8 @@ export function CalendarImportModal({ open, onClose, events, onImport }: {
 
   async function analyzeScreenshot(nextFile: File) {
     setError("");
+    setSourceKind("screenshot");
+    setExcluded([]);
     setOverlapsAcknowledged(false);
     if (!ACCEPTED_TYPES.includes(nextFile.type)) { setError("Choose a PNG, JPG, or WebP screenshot."); return; }
     if (nextFile.size > MAX_FILE_SIZE) { setError("This screenshot is larger than 8 MB. Choose a smaller image."); return; }
@@ -224,6 +246,16 @@ export function CalendarImportModal({ open, onClose, events, onImport }: {
         body: JSON.stringify({ image, mimeType: nextFile.type, today: localDate, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
       });
       const payload = await response.json();
+      // The reader also reports what it saw but skipped (all-day banners,
+      // untimed notes). Keep that list even on the error path so a
+      // banner-only screenshot explains itself instead of just failing.
+      const skipped = Array.isArray(payload.excluded)
+        ? (payload.excluded as Array<{ title?: unknown; reason?: unknown }>).flatMap((entry) =>
+            typeof entry?.title === "string" && entry.title.trim()
+              ? [{ title: entry.title, reason: typeof entry.reason === "string" && entry.reason.trim() ? entry.reason : "Not a timed event" }]
+              : [])
+        : [];
+      setExcluded(skipped);
       if (!response.ok) throw new Error(payload.error || "Calendar analysis failed.");
       const extracted = Array.isArray(payload.events) ? payload.events as Omit<ExtractedEvent, "id" | "selected">[] : [];
       if (!extracted.length) throw new Error("No timed events were readable. Try a sharper screenshot with the dates and times visible.");
@@ -239,12 +271,38 @@ export function CalendarImportModal({ open, onClose, events, onImport }: {
     setItems((current) => current.map((item) => item.id === id ? { ...item, ...updates, needsReview: updates.needsReview ?? (updates.date || updates.startTime || updates.durationMinutes ? false : item.needsReview) } : item));
   }
 
+  function removeItem(id: string) {
+    setOverlapsAcknowledged(false);
+    setItems((current) => current.filter((item) => item.id !== id));
+  }
+
+  function addItem() {
+    setOverlapsAcknowledged(false);
+    setItems((current) => [...current, {
+      id: `manual-${Date.now()}`,
+      title: "",
+      date: current[0]?.date ?? toLocalDateValue(new Date()),
+      startTime: "09:00",
+      durationMinutes: 60,
+      kind: "meeting" as ImportKind,
+      confidence: 1,
+      fieldConfidence: { title: 1, date: 1, start: 1, duration: 1 },
+      note: "",
+      needsReview: false,
+      selected: true,
+    }]);
+  }
+
   function commitImport() {
     try {
       const ready = selectedItems.filter((item) =>
         item.title.trim() && parseLocalDateInput(item.date) && item.startTime &&
         item.durationMinutes >= 5 && item.durationMinutes <= 10080);
       if (!ready.length) { setError("Nothing valid to import. Check dates, titles, and durations."); return; }
+      // Screenshot imports are tagged as one batch so the whole set can
+      // be undone as one from the success step. This is the only place
+      // anything is written — the review/preview steps are read-only.
+      const batchId = sourceKind === "screenshot" ? createImportBatchId() : "";
       onImport(ready.map((item) => ({
         title: item.title.trim().slice(0, 300),
         start: new Date(`${item.date}T${item.startTime}`).toISOString(),
@@ -257,7 +315,11 @@ export function CalendarImportModal({ open, onClose, events, onImport }: {
         origin: "user" as const,
         locked: true,
         project: "personal" as const,
+        ...(batchId ? { importSource: ROTA_PHOTO_IMPORT_SOURCE, importBatchId: batchId } : {}),
       })));
+      setLastBatchId(batchId);
+      setImportedCount(ready.length);
+      setImportUndone(false);
       setStep("success");
     } catch {
       setError("Import failed. Check the selected dates and times, then try again.");
@@ -290,7 +352,7 @@ export function CalendarImportModal({ open, onClose, events, onImport }: {
           <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl border border-[var(--gold)]/25 bg-[var(--gold)]/10 text-gold"><CalendarDays size={22} /></div>
           <p className="mt-4 text-sm text-fg">Import a calendar</p>
           <p className="mx-auto mt-1 max-w-md text-xs leading-5 text-fg-muted">Upload a calendar screenshot or .ics file. Choose which dates to import from .ics files, then review events and overlaps before adding them.</p>
-          <AiDisclosure storageKey="aevia-ai-screenshot-disclosure-dismissed" className="mx-auto mt-4 max-w-md text-left">Calendar <strong className="font-medium text-fg">screenshots</strong> are sent to <strong className="font-medium text-fg">Groq</strong>, our AI provider, to read the events. Only upload screenshots you are comfortable sharing, and review extracted events before adding them.{" "}</AiDisclosure>
+          <AiDisclosure storageKey="aevia-ai-screenshot-disclosure-dismissed" className="mx-auto mt-4 max-w-md text-left">Calendar <strong className="font-medium text-fg">screenshots</strong> are sent to <strong className="font-medium text-fg">OpenAI</strong>, our AI provider, to read the events. Only upload screenshots you are comfortable sharing, and review extracted events before adding them.{" "}</AiDisclosure>
           <div className="mt-5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/35 p-4 text-left">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div><p className="text-xs text-fg">Import date range</p><p className="mt-1 text-[10px] text-fg-subtle">Applies to .ics files, including repeating events</p></div>
@@ -310,6 +372,7 @@ export function CalendarImportModal({ open, onClose, events, onImport }: {
           <input ref={inputRef} type="file" className="hidden" accept="image/png,image/jpeg,image/webp" onChange={(e) => { const picked = e.target.files?.[0]; if (picked) handleFile(picked); e.currentTarget.value = ""; }} />
           <input ref={icsInputRef} type="file" className="hidden" accept=".ics,text/calendar" onChange={(e) => { const picked = e.target.files?.[0]; if (picked) handleFile(picked); e.currentTarget.value = ""; }} />
           {error && <p role="alert" className="mt-4 rounded-lg border border-red-400/20 bg-red-400/5 px-3 py-2 text-left text-xs text-red-300">{error}</p>}
+          {excluded.length > 0 && <div className="text-left"><ExcludedList items={excluded} /></div>}
         </div>}
 
         {step === "review" && <div>
@@ -318,6 +381,7 @@ export function CalendarImportModal({ open, onClose, events, onImport }: {
             <button className="btn h-8 px-3 text-[11px]" onClick={() => { setStep("upload"); setError(""); }}>Choose another file</button>
           </div>
           <div className="mb-3 flex items-center justify-between text-[11px] text-fg-subtle"><span>Confirm dates, times, and event types</span><button className="text-gold hover:underline" onClick={() => { setOverlapsAcknowledged(false); setItems((current) => current.map((item) => ({ ...item, selected: !current.every((row) => row.selected) }))); }}>{items.every((item) => item.selected) ? "Deselect all" : "Select all"}</button></div>
+          {sourceKind === "screenshot" && items.length > 0 && <div className="mb-4"><ImportWeekOverlay candidates={items} existing={events} /></div>}
           {importNotice && <p role="status" className="mb-3 rounded-lg border border-[var(--border)] bg-[var(--surface-2)]/45 px-3 py-2 text-[11px] leading-4 text-fg-muted">{importNotice}</p>}
           {error && <p role="alert" className="mb-3 rounded-lg border border-red-400/20 bg-red-400/5 px-3 py-2 text-[11px] text-red-300">{error}</p>}
           {overlapCount > 0 && <p className="mb-3 rounded-lg border border-amber-300/25 bg-amber-300/5 px-3 py-2 text-[11px] leading-4 text-amber-100">Aevia flagged {overlapCount} overlapping pair{overlapCount === 1 ? "" : "s"}. Review the shared times below before importing.</p>}
@@ -326,13 +390,15 @@ export function CalendarImportModal({ open, onClose, events, onImport }: {
               <div className="flex items-start gap-3">
                 <input type="checkbox" className="mt-2 accent-[var(--gold)]" checked={item.selected} onChange={(e) => updateItem(item.id, { selected: e.target.checked })} aria-label={`Import ${item.title}`} />
                 <div className="grid min-w-0 flex-1 grid-cols-1 gap-2 sm:grid-cols-[minmax(130px,1.3fr)_minmax(125px,1fr)_100px_110px_110px]">
-                  <label className="min-w-0 text-[10px] text-fg-subtle">Title<input value={item.title} onChange={(e) => updateItem(item.id, { title: e.target.value })} className="mt-1 h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 text-xs text-fg outline-none focus:border-gold" /></label>
-                  <label className="text-[10px] text-fg-subtle">Date<input type="date" value={item.date} onChange={(e) => updateItem(item.id, { date: e.target.value })} className="mt-1 h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 text-xs text-fg outline-none focus:border-gold" /></label>
-                  <label className="text-[10px] text-fg-subtle">{item.allDay ? "Start · all day" : "Start"}<input type="time" disabled={item.allDay} value={item.startTime} onChange={(e) => updateItem(item.id, { startTime: e.target.value })} className="mt-1 h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 text-xs text-fg outline-none focus:border-gold disabled:opacity-60" /></label>
-                  <label className="text-[10px] text-fg-subtle">Duration (min)<input type="number" min={5} max={10080} step={5} disabled={item.allDay} value={item.durationMinutes || ""} onChange={(e) => updateItem(item.id, { durationMinutes: Number(e.target.value) })} className="mt-1 h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 text-xs text-fg outline-none focus:border-gold disabled:opacity-60" /></label>
+                  <label className="min-w-0 text-[10px] text-fg-subtle">Title<input value={item.title} onChange={(e) => updateItem(item.id, { title: e.target.value })} className={`mt-1 h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 text-xs text-fg outline-none focus:border-gold ${lowConfidence(item, "title") ? "ring-1 ring-[var(--gold)]" : ""}`} />{lowConfidence(item, "title") && <span className="mt-1 block text-[9px] text-gold">Low confidence — check the title</span>}</label>
+                  <label className="text-[10px] text-fg-subtle">Date<input type="date" value={item.date} onChange={(e) => updateItem(item.id, { date: e.target.value })} className={`mt-1 h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 text-xs text-fg outline-none focus:border-gold ${lowConfidence(item, "date") ? "ring-1 ring-[var(--gold)]" : ""}`} />{lowConfidence(item, "date") && <span className="mt-1 block text-[9px] text-gold">Low confidence — check the date</span>}</label>
+                  <label className="text-[10px] text-fg-subtle">{item.allDay ? "Start · all day" : "Start"}<input type="time" disabled={item.allDay} value={item.startTime} onChange={(e) => updateItem(item.id, { startTime: e.target.value })} className={`mt-1 h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 text-xs text-fg outline-none focus:border-gold disabled:opacity-60 ${lowConfidence(item, "start") ? "ring-1 ring-[var(--gold)]" : ""}`} />{lowConfidence(item, "start") && <span className="mt-1 block text-[9px] text-gold">Low confidence — check the start time</span>}</label>
+                  <label className="text-[10px] text-fg-subtle">Duration (min)<input type="number" min={5} max={10080} step={5} disabled={item.allDay} value={item.durationMinutes || ""} onChange={(e) => updateItem(item.id, { durationMinutes: Number(e.target.value) })} className={`mt-1 h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 text-xs text-fg outline-none focus:border-gold disabled:opacity-60 ${lowConfidence(item, "duration") ? "ring-1 ring-[var(--gold)]" : ""}`} />{lowConfidence(item, "duration") && <span className="mt-1 block text-[9px] text-gold">Low confidence — check the duration</span>}</label>
                   <label className="text-[10px] text-fg-subtle">Type<select value={item.kind} onChange={(e) => updateItem(item.id, { kind: e.target.value as ImportKind })} className="mt-1 h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 text-xs text-fg outline-none focus:border-gold">{Object.entries(KIND_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
                 </div>
+                {sourceKind === "screenshot" && <button type="button" className="btn mt-1 h-8 w-8 shrink-0 p-0" onClick={() => removeItem(item.id)} aria-label={`Remove ${item.title || "this event"} from the import`}><Trash2 size={13} /></button>}
               </div>
+              {item.note && <p className="ml-7 mt-2 text-[10px] leading-4 text-fg-subtle">Reader note: {item.note}</p>}
               {item.alreadyImported && <p className="ml-7 mt-2 text-[10px] text-fg-subtle">Already imported — deselected to avoid a duplicate. Select it only if you want a second copy.</p>}
               {item.selected && item.needsReview && <div className="ml-7 mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300/20 bg-amber-300/5 px-3 py-2">
                 <p className="text-[10px] leading-4 text-amber-100">{item.durationMinutes >= 240 ? "Long block: confirm this is inside the timed grid, not an all-day banner." : "Check this event’s title and time; the screenshot reader is uncertain."}</p>
@@ -341,6 +407,8 @@ export function CalendarImportModal({ open, onClose, events, onImport }: {
               {item.selected && overlaps.has(item.id) && <ul className="ml-7 mt-2 space-y-1 rounded-lg border border-amber-300/20 bg-amber-300/5 px-3 py-2">{overlaps.get(item.id)?.map((overlap) => <li key={overlap.key} className="text-[10px] leading-4 text-amber-100">{formatOverlapTime(overlap.start)}–{formatOverlapTime(overlap.end)} overlaps {overlap.title} {overlap.source === "existing" ? "already on your calendar" : "in this import"}.</li>)}</ul>}
             </div>)}
           </div>
+          {sourceKind === "screenshot" && <button type="button" className="btn mt-3 h-8 px-3 text-[11px]" onClick={addItem}><Plus size={12} />Add an event the reader missed</button>}
+          {excluded.length > 0 && <ExcludedList items={excluded} />}
           <p className="mt-4 flex items-center gap-2 text-[10px] leading-4 text-fg-subtle"><Sparkles size={12} className="shrink-0 text-gold" />Check the extracted items before importing. Aevia may move its generated lunch to avoid imported events.</p>
         </div>}
 
@@ -367,7 +435,13 @@ export function CalendarImportModal({ open, onClose, events, onImport }: {
           {selectedItems.length === 0 && <p className="mt-3 text-xs text-fg-muted">No items selected. Go back and select at least one.</p>}
         </div>}
 
-        {step === "success" && <div className="mx-auto max-w-md py-10 text-center"><span className="mx-auto grid h-14 w-14 place-items-center rounded-full border border-emerald-400/40 bg-emerald-400/10 text-emerald-300"><Check size={25} /></span><h3 className="display mt-5 text-2xl text-fg">Your calendar has been updated</h3><p className="mt-2 text-sm text-fg-muted">{selectedItems.filter((item) => item.startTime && item.durationMinutes >= 5).length} calendar items added, including {selectedItems.filter((item) => item.kind === "task" && item.startTime && item.durationMinutes >= 5).length} tasks in your task list.</p></div>}
+        {step === "success" && <div className="mx-auto max-w-md py-10 text-center"><span className="mx-auto grid h-14 w-14 place-items-center rounded-full border border-emerald-400/40 bg-emerald-400/10 text-emerald-300"><Check size={25} /></span><h3 className="display mt-5 text-2xl text-fg">Your calendar has been updated</h3><p className="mt-2 text-sm text-fg-muted">{selectedItems.filter((item) => item.startTime && item.durationMinutes >= 5).length} calendar items added, including {selectedItems.filter((item) => item.kind === "task" && item.startTime && item.durationMinutes >= 5).length} tasks in your task list.</p>
+          {lastBatchId && !importUndone && <div className="mt-5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/35 px-4 py-3">
+            <p className="text-[11px] leading-4 text-fg-muted">Added as one batch from {ROTA_PHOTO_IMPORT_SOURCE}. Wrong screenshot? Remove the whole set at once — this cannot be undone.</p>
+            {onUndoImport && <button type="button" className="btn mt-3 h-9 px-4 text-[11px]" onClick={() => { onUndoImport(lastBatchId); setImportUndone(true); }}><Undo2 size={13} />Undo this import ({importedCount} item{importedCount === 1 ? "" : "s"})</button>}
+          </div>}
+          {lastBatchId && importUndone && <p role="status" className="mt-5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/35 px-4 py-3 text-[11px] leading-4 text-fg-muted">Import undone — the {importedCount} item{importedCount === 1 ? "" : "s"} from this batch were removed from your calendar.</p>}
+        </div>}
       </div>
 
       <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] px-5 py-4 sm:px-6">
@@ -380,6 +454,17 @@ export function CalendarImportModal({ open, onClose, events, onImport }: {
 }
 
 function SummaryCard({ label, value }: { label: string; value: string }) { return <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/35 p-3 text-center"><p className="text-lg text-fg">{value}</p><p className="mt-0.5 text-[10px] text-fg-subtle">{label}</p></div>; }
+function lowConfidence(item: ExtractedEvent, field: keyof FieldConfidence) {
+  const value = item.fieldConfidence?.[field];
+  return typeof value === "number" && value < LOW_CONFIDENCE_THRESHOLD;
+}
+function ExcludedList({ items }: { items: Array<{ title: string; reason: string }> }) {
+  return <div className="mt-4 rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/35 p-3">
+    <p className="text-[11px] text-fg">Skipped from this screenshot ({items.length})</p>
+    <p className="mt-0.5 text-[10px] leading-4 text-fg-subtle">Visible in the screenshot but not imported — all-day and untimed items stay out of the timed calendar. Nothing below was added.</p>
+    <ul className="mt-2 space-y-1">{items.map((entry, index) => <li key={`${entry.title}-${index}`} className="text-[10px] leading-4 text-fg-muted">{entry.title} <span className="text-fg-subtle">— {entry.reason}</span></li>)}</ul>
+  </div>;
+}
 function toLocalDateValue(date: Date) { return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`; }
 function parseLocalDateInput(value: string) {
   const match = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
