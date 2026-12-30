@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { LegalPage, LegalSection } from "@/components/legal/LegalPage";
 import { LAUNCH30_FULL_TERMS, LAUNCH30_SHORT_LINE } from "@/lib/promotion-terms";
+import { SELLER_ADDRESS_LINE } from "@/lib/seller-identity";
 
 export const metadata: Metadata = { title: "Terms of Service", description: "Terms for using Aevia, including plans, pricing, cancellation and withdrawal.", alternates: { canonical: "/terms" } };
 
@@ -9,7 +10,7 @@ export default function TermsPage() {
     <LegalPage title="Terms of Service" updated="30 December 2026">
       <p>These terms govern your use of Aevia, an AI-assisted planning product. By creating an account or using Aevia, you agree to these terms and the Privacy Policy.</p>
       <LegalSection title="Who you are contracting with">
-        <p>Aevia is provided and sold by Aziz Abbasov, a sole proprietor (FIE) based in Tallinn, Estonia. You can contact Aevia at <a className="text-gold underline" href="mailto:hello@aeviaplan.com">hello@aeviaplan.com</a>.</p>
+        <p>Aevia is provided and sold by Aziz Abbasov, a sole proprietor (FIE) based in Tallinn, Estonia. Published address: {SELLER_ADDRESS_LINE}. You can contact Aevia at <a className="text-gold underline" href="mailto:hello@aeviaplan.com">hello@aeviaplan.com</a>.</p>
       </LegalSection>
       <LegalSection title="The service">
         <p>Aevia helps you capture tasks, understand capacity, schedule work and recover when plans change. Aevia is an early-stage product: features may be added, changed or removed, and the service may occasionally be unavailable or produce incorrect suggestions. Material changes that reduce a paid plan you have already paid for will not apply to your current paid period, except for the overall AI fair-use budget pause disclosed under Plans and fees, which applies to every plan.</p>

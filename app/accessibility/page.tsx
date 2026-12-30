@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { LegalPage, LegalSection } from "@/components/legal/LegalPage";
+import { SELLER_ADDRESS_LINE } from "@/lib/seller-identity";
 
 export const metadata: Metadata = {
   title: "Accessibility",
@@ -55,7 +56,8 @@ export default function AccessibilityPage() {
           we fix the underlying issue.
         </p>
         <p>
-          Aevia is operated by Aziz Abbasov, a sole proprietor (FIE) based in Tallinn, Estonia. This
+          Aevia is operated by Aziz Abbasov, a sole proprietor (FIE) based in Tallinn, Estonia.
+          Published address: {SELLER_ADDRESS_LINE}. This
           statement will be updated as limitations are fixed and after a full accessibility audit.
         </p>
       </LegalSection>

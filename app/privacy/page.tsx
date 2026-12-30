@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { LegalPage, LegalSection } from "@/components/legal/LegalPage";
+import { SELLER_ADDRESS_LINE } from "@/lib/seller-identity";
 
 export const metadata: Metadata = { title: "Privacy Policy", description: "How Aevia handles account, planning, calendar, AI, payment, cookie and technical data.", alternates: { canonical: "/privacy" } };
 
@@ -9,7 +10,7 @@ export default function PrivacyPage() {
       <p>This policy explains what personal data Aevia collects, why it is used, who receives it, how long it is kept, and the rights you have. Material changes will be reflected here with a new date and, where appropriate, notice in the product or by email.</p>
 
       <LegalSection title="Who is responsible">
-        <p>Aevia is operated by Aziz Abbasov, a sole proprietor (FIE) based in Tallinn, Estonia, who is the data controller and the seller of any paid plan. Privacy and data-rights requests can be sent to <a className="text-gold underline" href="mailto:privacy@aeviaplan.com">privacy@aeviaplan.com</a>; general questions to <a className="text-gold underline" href="mailto:hello@aeviaplan.com">hello@aeviaplan.com</a>.</p>
+        <p>Aevia is operated by Aziz Abbasov, a sole proprietor (FIE) based in Tallinn, Estonia, who is the data controller and the seller of any paid plan. Published address: {SELLER_ADDRESS_LINE}. Privacy and data-rights requests can be sent to <a className="text-gold underline" href="mailto:privacy@aeviaplan.com">privacy@aeviaplan.com</a>; general questions to <a className="text-gold underline" href="mailto:hello@aeviaplan.com">hello@aeviaplan.com</a>.</p>
       </LegalSection>
 
       <LegalSection title="Data you provide">
