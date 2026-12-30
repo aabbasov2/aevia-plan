@@ -1,12 +1,13 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { X } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { projectList } from "@/lib/projects";
-import type { CommitmentCadence, ProjectKey } from "@/lib/types";
-import { cn } from "@/lib/cn";
+import type { Commitment, CommitmentCadence, ProjectKey } from "@/lib/types";
 import { cadenceLabel } from "@/lib/commitments";
+import { useEscapeClose } from "@/components/ui/useEscapeClose";
+import { Chip, Field } from "@/components/ui/Chip";
 
 const DAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const MONTHS = [
@@ -52,11 +53,15 @@ const DURATIONS = [
 export function CreateCommitmentModal({
   open,
   onOpenChange,
+  commitment,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
+  /** When set, the modal edits this commitment via updateCommitment. */
+  commitment?: Commitment;
 }) {
   const createCommitment = useStore((s) => s.createCommitment);
+  const updateCommitment = useStore((s) => s.updateCommitment);
 
   const [title, setTitle] = useState("");
   const [kind, setKind] = useState<CadenceKind>("monthly");
@@ -87,10 +92,41 @@ export function CreateCommitmentModal({
     }
   }, [kind, weeklyDay, monthlyDay, quarterlyMonth, quarterlyDay, yearlyMonth, yearlyDay]);
 
+  // Seed from the commitment being edited (or reset for create).
+  useEffect(() => {
+    if (!open) return;
+    if (!commitment) { reset(); return; }
+    setTitle(commitment.title);
+    setKind(commitment.cadence.kind);
+    if (commitment.cadence.kind === "weekly") setWeeklyDay(commitment.cadence.day);
+    if (commitment.cadence.kind === "monthly") setMonthlyDay(commitment.cadence.dayOfMonth);
+    if (commitment.cadence.kind === "quarterly") { setQuarterlyMonth(commitment.cadence.month); setQuarterlyDay(commitment.cadence.day); }
+    if (commitment.cadence.kind === "yearly") { setYearlyMonth(commitment.cadence.month); setYearlyDay(commitment.cadence.day); }
+    setDuration(commitment.estimatedMinutes ?? 30);
+    setProject(commitment.project);
+    setNotes(commitment.notes ?? "");
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, commitment?.id]);
+
+  useEscapeClose(open, () => onOpenChange(false));
+
   if (!open) return null;
 
   function submit() {
     if (!title.trim()) return;
+    if (commitment) {
+      updateCommitment(commitment.id, {
+        title: title.trim(),
+        cadence,
+        estimatedMinutes: duration || undefined,
+        project,
+        notes: notes.trim() || undefined,
+        colorIndex: colorForProject(project),
+      });
+      reset();
+      onOpenChange(false);
+      return;
+    }
     createCommitment({
       title: title.trim(),
       cadence,
@@ -123,12 +159,13 @@ export function CreateCommitmentModal({
       onClick={() => onOpenChange(false)}
     >
       <div
+        role="dialog" aria-modal="true" aria-label={commitment ? "Edit commitment" : "New commitment"}
         className="card-raised w-full max-w-lg p-6 fade-in"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-5 flex items-center justify-between">
-          <h2 className="h2 text-fg">New commitment</h2>
-          <button className="btn-ghost btn h-8 w-8 p-0" onClick={() => onOpenChange(false)}>
+          <h2 className="h2 text-fg">{commitment ? "Edit commitment" : "New commitment"}</h2>
+          <button className="btn-ghost btn h-8 w-8 p-0" onClick={() => onOpenChange(false)} aria-label="Close">
             <X size={14} />
           </button>
         </div>
@@ -147,18 +184,9 @@ export function CreateCommitmentModal({
           <Field label="Usually due">
             <div className="flex flex-wrap gap-1.5">
               {CADENCE_TABS.map((c) => (
-                <button
-                  key={c.value}
-                  onClick={() => setKind(c.value)}
-                  className={cn(
-                    "chip cursor-pointer",
-                    kind === c.value
-                      ? "border-[var(--gold)] bg-[var(--gold-soft)] text-fg"
-                      : "hover:text-fg"
-                  )}
-                >
+                <Chip key={c.value} selected={kind === c.value} onClick={() => setKind(c.value)}>
                   {c.label}
-                </button>
+                </Chip>
               ))}
             </div>
           </Field>
@@ -167,18 +195,9 @@ export function CreateCommitmentModal({
             <Field label="Day of week">
               <div className="flex flex-wrap gap-1.5">
                 {DAY_LABELS.map((d, idx) => (
-                  <button
-                    key={idx}
-                    onClick={() => setWeeklyDay(idx)}
-                    className={cn(
-                      "chip cursor-pointer",
-                      weeklyDay === idx
-                        ? "border-[var(--gold)] bg-[var(--gold-soft)] text-fg"
-                        : "hover:text-fg"
-                    )}
-                  >
+                  <Chip key={idx} selected={weeklyDay === idx} onClick={() => setWeeklyDay(idx)}>
                     {d}
-                  </button>
+                  </Chip>
                 ))}
               </div>
             </Field>
@@ -266,18 +285,9 @@ export function CreateCommitmentModal({
           <Field label="Time it usually takes">
             <div className="flex flex-wrap gap-1.5">
               {DURATIONS.map((d) => (
-                <button
-                  key={d.min}
-                  onClick={() => setDuration(d.min)}
-                  className={cn(
-                    "chip cursor-pointer",
-                    duration === d.min
-                      ? "border-[var(--gold)] bg-[var(--gold-soft)] text-fg"
-                      : "hover:text-fg"
-                  )}
-                >
+                <Chip key={d.min} selected={duration === d.min} onClick={() => setDuration(d.min)}>
                   {d.label}
-                </button>
+                </Chip>
               ))}
               <input
                 type="number"
@@ -322,7 +332,7 @@ export function CreateCommitmentModal({
             Cancel
           </button>
           <button className="btn btn-gold" onClick={submit}>
-            Save commitment
+            {commitment ? "Save changes" : "Save commitment"}
           </button>
         </div>
       </div>
@@ -341,11 +351,3 @@ function colorForProject(p: ProjectKey): number {
   return map[p];
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <label className="block">
-      <div className="mb-1.5 wordmark text-[10px] text-fg-muted">{label}</div>
-      {children}
-    </label>
-  );
-}

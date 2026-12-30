@@ -2,14 +2,13 @@
 
 import { PlanHealthCard } from "@/components/aevia/PlanHealthCard";
 import { TodayCommandPanel } from "@/components/aevia/TodayCommandPanel";
-import { AeviaArc } from "@/components/brand/AeviaArc";
+import { AeviaWordmark } from "@/components/brand/AeviaWordmark";
 
 export default function AeviaPage() {
   return (
     <div className="mx-auto max-w-[900px] px-5 py-12 sm:px-10 sm:py-20 fade-in">
       <div className="flex flex-col items-center text-center">
-        <AeviaArc size={64} />
-        <div className="mt-6 wordmark text-[12px] text-fg-muted">AEVIA · PLAN</div>
+        <AeviaWordmark size="xl" stacked />
         <h1 className="display mt-3 text-fg max-w-[560px]">
           Everything gets done. It&apos;s a matter of when.
         </h1>

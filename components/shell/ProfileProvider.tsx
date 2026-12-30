@@ -2,21 +2,28 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { signupAnchorMs } from "@/lib/analytics";
 
 type ProfileContextValue = {
   displayName: string;
+  /** Account signup time (auth user.created_at) in epoch ms, or null
+   * while loading / signed out. Anchors the D7 retention event to
+   * signup instead of a per-browser first-seen timestamp. */
+  signupAt: number | null;
   loading: boolean;
   saveDisplayName: (name: string) => Promise<void>;
 };
 
 const ProfileContext = createContext<ProfileContextValue>({
   displayName: "",
+  signupAt: null,
   loading: true,
   saveDisplayName: async () => { throw new Error("Profile settings are unavailable."); },
 });
 
 export function ProfileProvider({ children }: { children: ReactNode }) {
   const [displayName, setDisplayName] = useState("");
+  const [signupAt, setSignupAt] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
 
   const loadProfile = useCallback(async () => {
@@ -25,8 +32,10 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) {
         setDisplayName("");
+        setSignupAt(null);
         return;
       }
+      setSignupAt(signupAnchorMs(user.created_at));
       const { data } = await supabase.from("profiles").select("display_name").eq("id", user.id).maybeSingle();
       const metadataName = user.user_metadata?.full_name || user.user_metadata?.name || "";
       setDisplayName((data?.display_name || metadataName || "").trim());
@@ -67,7 +76,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     setDisplayName(normalizedName);
   }, []);
 
-  const value = useMemo(() => ({ displayName, loading, saveDisplayName }), [displayName, loading, saveDisplayName]);
+  const value = useMemo(() => ({ displayName, signupAt, loading, saveDisplayName }), [displayName, signupAt, loading, saveDisplayName]);
   return <ProfileContext.Provider value={value}>{children}</ProfileContext.Provider>;
 }
 

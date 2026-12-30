@@ -1,10 +1,27 @@
-import { type NextRequest } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 import { updateSession } from "@/lib/supabase/update-session";
 
 export async function middleware(request: NextRequest) {
+  // 18+/Terms gate: signed-in users without a recorded acceptance are
+  // sent to /signup?acceptTerms=1. updateSession redirects any signed-in
+  // /signup request into the app, which would bypass the gate by
+  // construction — exempt the gate URL so it actually renders. The gate
+  // page itself re-checks the session and acceptance client-side and
+  // passes recorded users through; session refresh is skipped only for
+  // this one page load.
+  if (
+    request.nextUrl.pathname === "/signup" &&
+    request.nextUrl.searchParams.get("acceptTerms") === "1"
+  ) {
+    return NextResponse.next({ request });
+  }
   return updateSession(request);
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)"],
+  matcher: [
+    // API routes always run middleware, even if the path ends in an image extension.
+    "/api/:path*",
+    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+  ],
 };

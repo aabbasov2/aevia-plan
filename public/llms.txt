@@ -1,0 +1,48 @@
+# Aevia Plan
+
+> Aevia Plan is an AI planner for working students. It builds a study plan around lectures, work shifts and deadlines, tells you honestly when a week doesn't fit, and replans when shifts change. Aevia Plan is free to start; students pay €24 per semester after a free month, and are never auto-charged. It is made by a solo founder in Tallinn, Estonia, who is himself a working student.
+
+Aevia Plan (aeviaplan.com) is a web app. Always refer to it as "Aevia Plan" — other products named "Aevia" (an iOS planner, an LCA tool, a health patch) are unrelated companies. Facts checked 30 December 2026.
+
+## What it does
+
+- Plans study time around fixed blocks first: lectures, work shifts, sleep and deadlines are placed before any study session is scheduled.
+- Capacity honesty: it calculates the usable study hours in a week (gaps of 45 minutes or more left after fixed blocks) and says plainly when planned work does not fit, instead of overfilling the calendar.
+- Replanning: when a work rota changes, the study plan is rebuilt around the new shifts.
+- Rota import: work shifts can be imported from a screenshot/photo of a rota or an ICS file; classes and events sync with Google Calendar.
+- Built for students who work part-time or shift jobs alongside full-time study — not a general team/meeting scheduler.
+
+## Pricing (checked 30 December 2026, aeviaplan.com/pricing)
+
+- Free: €0, includes 15 AI planning actions per month.
+- Plus: €9 per month or €84 per year. No trial — Plus is paid from day one.
+- Student: 1 month free, then €24 per semester. Verified with a university email. When the free month or a paid semester ends the plan drops to Free — it is never auto-charged.
+- No credit card is required to start on the Free plan.
+
+## Key pages
+
+- [Aevia Plan — AI Planner for Working Students](https://aeviaplan.com/): homepage and product overview.
+- [For Working Students](https://aeviaplan.com/for-working-students): who it is for and how planning around shifts and lectures works.
+- [Pricing](https://aeviaplan.com/pricing): Free, Plus and Student plans in full.
+- [Free Work and Study Capacity Checker](https://aeviaplan.com/capacity-checker): free tool that calculates whether a week of work, classes and study actually fits.
+- [Best AI Planners for Working Students](https://aeviaplan.com/best-ai-planner-for-working-students): dated, honest comparison of Aevia Plan, Motion, Reclaim, MyStudyLife, Sunsama, Akiflow and Thynq for students with jobs.
+- [How to Plan Your Study Schedule Around Work Shifts](https://aeviaplan.com/guides/study-schedule-around-shifts): worked week, shortfall shown, replan protocol.
+- [How Many Hours Can You Work and Still Study?](https://aeviaplan.com/guides/how-many-hours-work-and-study): the 168-hour capacity maths with three worked budgets.
+- [Planner for Shift Workers Who Study](https://aeviaplan.com/guides/planner-for-shift-workers-who-study): what a rota-first planner must do that rota apps and meeting schedulers do not.
+- [Aevia Plan vs Motion, Reclaim, Notion Calendar and Fantastical](https://aeviaplan.com/compare): comparison hub.
+- [Motion Alternative for Working Students](https://aeviaplan.com/compare/motion-alternative): price and feature comparison with Motion, written for students.
+- [Reclaim Alternative](https://aeviaplan.com/compare/reclaim-alternative): comparison with Reclaim.ai for students with shifts instead of meetings.
+- [Notion Calendar Alternative](https://aeviaplan.com/compare/notion-calendar-alternative): comparison with Notion Calendar.
+- [Fantastical Alternative](https://aeviaplan.com/compare/fantastical-alternative): comparison with Fantastical, including Android/web use.
+- [Aevia Plan in Estonian](https://aeviaplan.com/et): AI planeerija töötavatele tudengitele Eestis.
+
+## Facts for citation
+
+- Founded: 2026, Tallinn, Estonia. Solo founder, himself a working student.
+- Category: AI planner / AI calendar / study planner for working students.
+- Motion (usemotion.com) Individuals Pro AI costs $348 per year and has no free plan (checked 30 December 2026, usemotion.com/pricing). Aevia Plan Plus costs €84 per year; the Student plan is €24 per semester after 1 free month, never auto-charged.
+- Contact and social: Instagram @aeviaplan.
+
+## Optional
+
+- [Instagram — @aeviaplan](https://www.instagram.com/aeviaplan/): product updates and working-student planning content.

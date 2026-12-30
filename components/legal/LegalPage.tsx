@@ -4,7 +4,7 @@ import { AeviaWordmark } from "@/components/brand/AeviaWordmark";
 
 export function LegalPage({ title, updated, children }: { title: string; updated: string; children: ReactNode }) {
   return (
-    <main className="mx-auto min-h-screen max-w-3xl px-5 py-8 sm:px-8 sm:py-12">
+    <main id="main-content" tabIndex={-1} className="mx-auto min-h-screen max-w-3xl px-5 py-8 sm:px-8 sm:py-12">
       <header className="flex items-center justify-between gap-4">
         <Link href="/" aria-label="Aevia home"><AeviaWordmark size="md" /></Link>
         <Link href="/signup" className="btn btn-gold">Create account</Link>
@@ -19,12 +19,14 @@ export function LegalPage({ title, updated, children }: { title: string; updated
         <Link href="/" className="hover:text-fg">Home</Link>
         <Link href="/privacy" className="hover:text-fg">Privacy</Link>
         <Link href="/terms" className="hover:text-fg">Terms</Link>
+        <Link href="/accessibility" className="hover:text-fg">Accessibility</Link>
+        <Link href="/pricing" className="hover:text-fg">Pricing</Link>
         <Link href="/signin" className="hover:text-fg">Sign in</Link>
       </footer>
     </main>
   );
 }
 
-export function LegalSection({ title, children }: { title: string; children: ReactNode }) {
-  return <section><h2 className="text-[17px] font-medium text-fg">{title}</h2><div className="mt-2 space-y-3">{children}</div></section>;
+export function LegalSection({ title, id, children }: { title: string; id?: string; children: ReactNode }) {
+  return <section id={id} className="scroll-mt-8"><h2 className="text-[17px] font-medium text-fg">{title}</h2><div className="mt-2 space-y-3">{children}</div></section>;
 }

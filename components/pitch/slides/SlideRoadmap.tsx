@@ -76,7 +76,7 @@ export function SlideRoadmap() {
         <div className="relative">
           <div className="pointer-events-none absolute left-0 right-0 top-6 h-px bg-[var(--border-strong)]" />
           <div className="grid grid-cols-5 gap-4">
-            {PHASES.map((p, i) => (
+            {PHASES.map((p) => (
               <div key={p.stage} className="relative">
                 <div
                   className={`relative z-10 h-3 w-3 rounded-full ${

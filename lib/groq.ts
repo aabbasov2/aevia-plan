@@ -1,14 +1,19 @@
+import { recordAiSpend, type AiSpendScope } from "./ai-spend.ts";
+import { recordAiUsage } from "./analytics-server.ts";
+
 const GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions";
 
-// Keep Qwen as the primary planner model, with two independent Groq-hosted
-// models available when it is overloaded or temporarily unavailable.
-export const GROQ_MODELS = [
-  "qwen/qwen3.8-27b",
-  "openai/gpt-oss-120b",
-  "openai/gpt-oss-20b",
-] as const;
+// Cost routing (Patch 4): GPT-OSS for text, Qwen for vision ONLY. Qwen on
+// Groq is a preview model at roughly 6x GPT-OSS token prices (provider doc
+// 2026-12-27); it must never serve text routes again. Each chain has at
+// most two attempts, so one user request can bill at most two provider
+// calls, and every billed attempt is cost-recorded (lib/ai-spend.ts).
+export const GROQ_TEXT_MODELS = ["openai/gpt-oss-120b", "openai/gpt-oss-20b"] as const;
+export const GROQ_VISION_MODELS = ["qwen/qwen3.8-27b", "qwen/qwen3.6-27b"] as const;
 
-const RETRYABLE_STATUSES = new Set([403, 408, 404, 429, 500, 502, 503, 504]);
+// Retry/fallback only on transient statuses. Other 4xx (bad request, auth)
+// would fail identically on the next model and only add billed attempts.
+const RETRYABLE_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
 
 type ModelRequestPayload = {
   systemInstruction?: { parts?: Array<{ text?: string }> };
@@ -18,6 +23,7 @@ type ModelRequestPayload = {
     responseSchema?: Record<string, unknown>;
     temperature?: number;
     maxOutputTokens?: number;
+    reasoningEffort?: string;
   };
 };
 
@@ -38,7 +44,7 @@ function toJsonSchemaType(value: unknown): unknown {
   return converted;
 }
 
-function toGroqRequest(payload: ModelRequestPayload) {
+function toGroqRequest(payload: ModelRequestPayload, kind: "text" | "vision") {
   const messages: Array<Record<string, unknown>> = [];
   const system = payload.systemInstruction?.parts?.map((part) => part.text ?? "").join("\n");
   if (system) messages.push({ role: "system", content: system });
@@ -55,12 +61,20 @@ function toGroqRequest(payload: ModelRequestPayload) {
   }
 
   const generation = payload.generationConfig ?? {};
+  // Cap output tokens for cost control even when a caller forgets to set one.
+  // Vision extraction legitimately needs more room than text interpretation.
+  const outputCap = kind === "vision" ? 8192 : 4096;
+  const requestedTokens = generation.maxOutputTokens;
+  const maxCompletionTokens = Math.min(
+    typeof requestedTokens === "number" && requestedTokens > 0 ? requestedTokens : 2048,
+    outputCap,
+  );
   const request: Record<string, unknown> = {
-    model: GROQ_MODELS[0],
     messages,
     temperature: generation.temperature,
-    max_completion_tokens: generation.maxOutputTokens,
+    max_completion_tokens: maxCompletionTokens,
   };
+  if (generation.reasoningEffort) request.reasoning_effort = generation.reasoningEffort;
   if (generation.responseMimeType === "application/json") {
     if (generation.responseSchema) {
       request.response_format = {
@@ -78,49 +92,119 @@ function toGroqRequest(payload: ModelRequestPayload) {
   return request;
 }
 
+function responseText(body: unknown): string | null {
+  if (!body || typeof body !== "object") return null;
+  const content = (body as { choices?: Array<{ message?: { content?: unknown } }> })
+    .choices?.[0]?.message?.content;
+  return typeof content === "string" ? content : null;
+}
+
 function toProviderResponse(body: unknown): unknown {
-  if (!body || typeof body !== "object") return body;
-  const response = body as { choices?: Array<{ message?: { content?: unknown } }> };
-  const content = response.choices?.[0]?.message?.content;
-  if (typeof content !== "string") return body;
+  const content = responseText(body);
+  if (content === null) return body;
   return { candidates: [{ content: { parts: [{ text: content }] } }] };
 }
 
 export async function generateGroqContent(
   payload: ModelRequestPayload,
-  options: { timeoutMs?: number } = {},
+  options: {
+    timeoutMs?: number;
+    /** "vision" is the only path allowed to reach Qwen. Default "text". */
+    kind?: "text" | "vision";
+    /** Route tag for cost recording (no prompt content is logged). */
+    route?: string;
+    /** Return false to fall through to the next model (e.g. invalid JSON). */
+    validateText?: (text: string) => boolean;
+    /** Spend reservation already counted; first billed attempt settles it. */
+    spendReserveMicroEur?: number;
+    onSpendRecorded?: () => void;
+    /** Per-user usage/spend ledger (no content recorded). */
+    userId?: string;
+    /** Weighted quota units for this call (vision = 3). */
+    units?: number;
+    /** "anon" settles spend against the anon sub-ceiling too. */
+    spendScope?: AiSpendScope;
+  } = {},
 ): Promise<Response> {
   const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) throw new Error("GROQ_API_KEY is not configured.");
 
-  const request = toGroqRequest(payload);
-  const timeoutMs = options.timeoutMs ?? 18_000;
+  const kind = options.kind ?? "text";
+  const models: readonly string[] = kind === "vision" ? GROQ_VISION_MODELS : GROQ_TEXT_MODELS;
+  const request = toGroqRequest(payload, kind);
+  // Two sequential attempts must fit the route's maxDuration (text routes
+  // 30s, vision import 60s) with room for quota/spend bookkeeping, or the
+  // platform kills the request mid-fallback and refund never runs.
+  const timeoutMs = options.timeoutMs ?? (kind === "vision" ? 25_000 : 12_000);
   let lastError: unknown;
+  let spendReserveMicroEur = options.spendReserveMicroEur ?? 0;
 
-  for (const [index, model] of GROQ_MODELS.entries()) {
+  for (const [index, model] of models.entries()) {
     const body = JSON.stringify({ ...request, model });
     let response: Response;
+    let responseBody: unknown;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       response = await fetch(GROQ_API_URL, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
         body,
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: controller.signal,
+      });
+      // Timer stays armed through the body read: headers arriving fast
+      // must not let a stalled body hang past the route budget.
+      responseBody = await response.json().catch((error) => {
+        if (controller.signal.aborted) throw error;
+        return null;
       });
     } catch (error) {
       lastError = error;
-      console.warn(`Groq ${model} request failed; ${index < GROQ_MODELS.length - 1 ? "trying fallback" : "no fallback remains"}.`, error instanceof Error ? error.name : "unknown error");
+      console.warn(`Groq ${model} request failed; ${index < models.length - 1 ? "trying fallback" : "no fallback remains"}.`, error instanceof Error ? error.name : "unknown error");
       continue;
+    } finally {
+      clearTimeout(timer);
+    }
+    const usage = (responseBody as { usage?: { prompt_tokens?: number; completion_tokens?: number } } | null)?.usage;
+    if (response.ok || usage) {
+      // Record every billed attempt, fallbacks included. Awaited so the
+      // ceiling counter is current before the next request checks it;
+      // recordAiSpend never throws into the request path.
+      const recorded = await recordAiSpend({
+        model,
+        route: options.route ?? "ai",
+        inputTokens: usage?.prompt_tokens ?? 0,
+        outputTokens: usage?.completion_tokens ?? 0,
+        reservedMicroEur: spendReserveMicroEur,
+        scope: options.spendScope,
+      });
+      if (options.userId) {
+        await recordAiUsage({
+          userId: options.userId, units: options.units ?? 1,
+          inputTokens: usage?.prompt_tokens ?? 0,
+          outputTokens: usage?.completion_tokens ?? 0,
+          costMicroEur: recorded?.costMicroEur ?? 0,
+        });
+      }
+      spendReserveMicroEur = 0;
+      options.onSpendRecorded?.();
     }
 
-    const responseBody = await response.json().catch(() => null);
-    if (response.ok || !RETRYABLE_STATUSES.has(response.status) || index === GROQ_MODELS.length - 1) {
+    const isLast = index === models.length - 1;
+    if (response.ok && options.validateText && !isLast) {
+      const text = responseText(responseBody);
+      if (text === null || !options.validateText(text)) {
+        console.warn(`Groq ${model} returned unusable content; trying ${models[index + 1]}.`);
+        continue;
+      }
+    }
+    if (response.ok || !RETRYABLE_STATUSES.has(response.status) || isLast) {
       return new Response(JSON.stringify(response.ok ? toProviderResponse(responseBody) : responseBody), {
         status: response.status,
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "x-aevia-model": model },
       });
     }
-    console.warn(`Groq ${model} returned ${response.status}; trying ${GROQ_MODELS[index + 1]}.`);
+    console.warn(`Groq ${model} returned ${response.status}; trying ${models[index + 1]}.`);
   }
 
   throw lastError instanceof Error ? lastError : new Error("All Groq models are temporarily unavailable.");

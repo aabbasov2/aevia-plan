@@ -16,7 +16,11 @@ import type { CalendarEvent } from "@/lib/types";
 import { EventEditorModal } from "./EventEditorModal";
 import { CalendarImportModal } from "./CalendarImportModal";
 import { ConflictReplanPanel } from "./ConflictReplanPanel";
+import { useEscapeClose } from "@/components/ui/useEscapeClose";
 import { findCalendarOverlaps, findCalendarTransitionWarnings } from "@/lib/calendar-conflicts";
+import { isEditableEventTarget, shouldHandleCalendarShortcut } from "@/lib/calendar-keyboard";
+
+const OVERLAP_RENDER_LIMIT = 50;
 import type { ConflictReplanProposal } from "@/lib/store";
 
 type ClipboardEvent = Omit<CalendarEvent, "id">;
@@ -29,6 +33,7 @@ export function WeeklyCalendar() {
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [overlapReviewOpen, setOverlapReviewOpen] = useState(false);
+  useEscapeClose(overlapReviewOpen, () => setOverlapReviewOpen(false));
   const [overlapProposal, setOverlapProposal] = useState<ConflictReplanProposal | null>(null);
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
   const [selectedEventIds, setSelectedEventIds] = useState<string[]>([]);
@@ -69,10 +74,13 @@ export function WeeklyCalendar() {
     };
     return { start: visibleWeek.getTime(), end: addDays(visibleWeek, 7).getTime() };
   }, [anchorDate, view, visibleWeek]);
+  // Capped: a messy import can mean 100k+ pairs; never materialise/render all.
   const weekOverlaps = useMemo(
-    () => findCalendarOverlaps(events, visibleRange.start, visibleRange.end),
+    () => findCalendarOverlaps(events, visibleRange.start, visibleRange.end, OVERLAP_RENDER_LIMIT + 1),
     [events, visibleRange]
   );
+  const overlapsTruncated = weekOverlaps.length > OVERLAP_RENDER_LIMIT;
+  const visibleOverlaps = overlapsTruncated ? weekOverlaps.slice(0, OVERLAP_RENDER_LIMIT) : weekOverlaps;
   const transitionWarnings = useMemo(
     () => findCalendarTransitionWarnings(events, plannerPreferences.bufferMinutes, visibleRange.start, visibleRange.end),
     [events, plannerPreferences.bufferMinutes, visibleRange]
@@ -121,7 +129,7 @@ export function WeeklyCalendar() {
   }, [selectedEventIds, selectedEvents, setEventsCancelled]);
 
   useEffect(() => {
-    const addedLunch = ensureLunchEvents(visibleWeek.getTime());
+    const { added: addedLunch } = ensureLunchEvents(visibleWeek.getTime());
     if (addedLunch && visibleWeek.getTime() === planningWeekStart(new Date()).getTime()) {
       planWeek(visibleWeek.getTime());
     }
@@ -166,11 +174,24 @@ export function WeeklyCalendar() {
 
   useEffect(() => {
     const handleShortcuts = (keyboardEvent: KeyboardEvent) => {
+      const active = document.activeElement;
       if (
-        isEditableTarget(keyboardEvent.target) ||
         eventOpen ||
         preferencesOpen ||
-        selectedEventId
+        importOpen ||
+        overlapReviewOpen ||
+        selectedEventId ||
+        !shouldHandleCalendarShortcut({
+          editableTarget: isEditableEventTarget(keyboardEvent.target),
+          // Any modal anywhere (import, overlap review, conflict replan,
+          // search palette) owns the keyboard; Delete must not act behind it.
+          modalOpen: Boolean(document.querySelector('[aria-modal="true"]')),
+          hasTextSelection: Boolean(window.getSelection()?.toString()),
+          focusInsideCalendar: Boolean(active && calendarRef.current?.contains(active)),
+          focusOnBody: !active || active === document.body,
+          modifier: keyboardEvent.ctrlKey || keyboardEvent.metaKey,
+          key: keyboardEvent.key,
+        })
       ) {
         return;
       }
@@ -193,11 +214,11 @@ export function WeeklyCalendar() {
         pasteCopied();
       } else if (
         selectedEventIds.length > 0 &&
-        (keyboardEvent.key === "Delete" ||
-          (keyboardEvent.metaKey && keyboardEvent.key === "Backspace") ||
-          (selectedEventIds.length === 1 &&
-            focusedEventId === selectedEventIds[0] &&
-            keyboardEvent.key === "Backspace"))
+        // Delete/Backspace only when a selected block itself has focus:
+        // a global Delete with a stale selection is silent data loss.
+        focusedEventId !== undefined &&
+        selectedEventIds.includes(focusedEventId) &&
+        (keyboardEvent.key === "Delete" || keyboardEvent.key === "Backspace")
       ) {
         keyboardEvent.preventDefault();
         deleteSelected();
@@ -243,6 +264,8 @@ export function WeeklyCalendar() {
     deleteSelected,
     eventOpen,
     events,
+    importOpen,
+    overlapReviewOpen,
     pasteCopied,
     preferencesOpen,
     selectedEventId,
@@ -278,7 +301,7 @@ export function WeeklyCalendar() {
         {(weekOverlaps.length > 0 || transitionWarnings.length > 0) && <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl border border-amber-300/25 bg-amber-300/[0.06] px-3.5 py-3">
           <AlertTriangle size={16} className="shrink-0 text-amber-200" />
           <div className="min-w-0 flex-1">
-            <p className="text-[12px] font-medium text-fg">{weekOverlaps.length ? `Aevia flagged ${weekOverlaps.length} calendar overlap${weekOverlaps.length === 1 ? "" : "s"}` : "Aevia found tight transitions between calendar blocks"}</p>
+            <p className="text-[12px] font-medium text-fg">{weekOverlaps.length ? `Aevia flagged ${overlapsTruncated ? `at least ${OVERLAP_RENDER_LIMIT}` : weekOverlaps.length} calendar overlap${weekOverlaps.length === 1 ? "" : "s"}` : "Aevia found tight transitions between calendar blocks"}</p>
             <p className="mt-0.5 text-[10px] text-fg-muted">{transitionWarnings.length ? `${transitionWarnings.length} block pair${transitionWarnings.length === 1 ? " has" : "s have"} less than your ${plannerPreferences.bufferMinutes}-minute transition buffer.` : "Review the shared times and decide which event to adjust."}</p>
           </div>
           <button type="button" className="btn h-8 px-3 text-[11px]" onClick={() => setOverlapReviewOpen(true)}>Review overlaps</button>
@@ -396,7 +419,7 @@ export function WeeklyCalendar() {
               <button type="button" className="btn h-8 w-8 shrink-0 p-0" onClick={() => setOverlapReviewOpen(false)} aria-label="Close overlap review"><X size={14} /></button>
             </div>
             <ul className="mt-4 space-y-2">
-              {weekOverlaps.map((overlap) => {
+              {visibleOverlaps.map((overlap) => {
                 const flexibleTask = [overlap.first, overlap.second].find((event) => event.origin === "aevia" && event.kind === "task" && Boolean(event.taskId) && !event.locked);
                 const fixedEvent = flexibleTask?.id === overlap.first.id ? overlap.second : overlap.first;
                 return <li key={overlap.key} className="rounded-xl border border-amber-300/15 bg-amber-300/[0.04] p-3">
@@ -407,7 +430,8 @@ export function WeeklyCalendar() {
                 </li>;
               })}
             </ul>
-            {transitionWarnings.length > 0 && <div className="mt-3 border-t border-[var(--border)] pt-3"><p className="wordmark text-[9px] text-fg-subtle">SHORT TRANSITIONS · NOT OVERLAPS</p><ul className="mt-2 space-y-1.5">{transitionWarnings.map((warning) => <li key={warning.key} className="text-[10px] text-fg-muted">{warning.first.title} → {warning.second.title}: {warning.gapMinutes} min between blocks</li>)}</ul></div>}
+            {overlapsTruncated && <p className="mt-2 text-[10px] text-fg-muted">Showing the first {OVERLAP_RENDER_LIMIT} overlaps. Fix these, then review again for the rest.</p>}
+            {transitionWarnings.length > 0 && <div className="mt-3 border-t border-[var(--border)] pt-3"><p className="wordmark text-[9px] text-fg-subtle">SHORT TRANSITIONS · NOT OVERLAPS</p><ul className="mt-2 space-y-1.5">{transitionWarnings.slice(0, 20).map((warning) => <li key={warning.key} className="text-[10px] text-fg-muted">{warning.first.title} → {warning.second.title}: {warning.gapMinutes} min between blocks</li>)}</ul></div>}
           </>}
         </section>
       </div>}
@@ -434,12 +458,3 @@ function toClipboardEvent(event: CalendarEvent): ClipboardEvent {
   };
 }
 
-function isEditableTarget(target: EventTarget | null) {
-  if (!(target instanceof HTMLElement)) return false;
-  return (
-    target.isContentEditable ||
-    target.tagName === "INPUT" ||
-    target.tagName === "TEXTAREA" ||
-    target.tagName === "SELECT"
-  );
-}

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { SLIDES } from "./slides";
-import { AeviaArc } from "@/components/brand/AeviaArc";
+import { AeviaWordmark } from "@/components/brand/AeviaWordmark";
 import { StepProvider } from "./Reveal";
 
 export function Deck() {
@@ -108,18 +108,7 @@ export function Deck() {
 
       {/* Top chrome */}
       <div className="pointer-events-none absolute inset-x-0 top-0 z-40 flex items-center justify-between px-10 py-6">
-        <div className="flex items-center gap-3">
-          <AeviaArc size={20} />
-          <div className="flex flex-col leading-none">
-            <span className="wordmark text-[11px] text-fg">AEVIA</span>
-            <span
-              className="wordmark mt-1 text-[8px] text-fg-subtle"
-              style={{ letterSpacing: "0.32em" }}
-            >
-              PLAN
-            </span>
-          </div>
-        </div>
+        <AeviaWordmark size="sm" />
         <div className="flex items-center gap-3">
           {currentSteps > 1 && (
             <div className="flex items-center gap-1.5">

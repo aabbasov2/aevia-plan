@@ -1,9 +1,12 @@
 "use client";
 
+import { aiFetch } from "@/lib/ai-busy";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, CircleHelp, Pause, Play, RotateCcw, Sparkles, Timer, X } from "lucide-react";
+import Link from "next/link";
 import { useStore } from "@/lib/store";
-import { remainingMilliseconds } from "@/lib/focus-time";
+import { AiDisclosure } from "@/components/privacy/AiDisclosure";
+import { peekPersistedFocusSession, remainingMilliseconds } from "@/lib/focus-time";
 
 const PRESETS = [5, 15, 25, 45];
 const LOCK_NAME = "aevia-focus-session-start";
@@ -12,6 +15,7 @@ export function FocusWidget({ requestedTaskId, startRequest, onStartRequestHandl
   const tasks = useStore((state) => state.tasks);
   const session = useStore((state) => state.focusSession);
   const artifactStyle = useStore((state) => state.focusArtifact);
+  const focusHistory = useStore((state) => state.focusHistory);
   const startSession = useStore((state) => state.startFocusSession);
   const pause = useStore((state) => state.pauseFocus);
   const resume = useStore((state) => state.resumeFocus);
@@ -76,7 +80,16 @@ export function FocusWidget({ requestedTaskId, startRequest, onStartRequestHandl
 
   useEffect(() => {
     const syncFromAnotherTab = (event: StorageEvent) => {
-      if (event.key === "aevia-plan-store" || event.key?.startsWith("aevia-plan-store:")) void Promise.resolve(useStore.persist.rehydrate()).catch(() => setSessionError("This tab couldn't sync the saved focus session."));
+      if (!(event.key === "aevia-plan-store" || event.key?.startsWith("aevia-plan-store:"))) return;
+      // Same cross-tab guard as the overlay (wave-3 QA): while this tab
+      // holds a live session, only adopt a persisted write carrying the
+      // SAME session id — never let another tab's write replace it.
+      const mine = useStore.getState().focusSession;
+      if (mine && (mine.status === "running" || mine.status === "paused")) {
+        const incoming = peekPersistedFocusSession(event.newValue);
+        if (!incoming || incoming.id !== mine.id) return;
+      }
+      void Promise.resolve(useStore.persist.rehydrate()).catch(() => setSessionError("This tab couldn't sync the saved focus session."));
     };
     window.addEventListener("storage", syncFromAnotherTab);
     return () => window.removeEventListener("storage", syncFromAnotherTab);
@@ -133,8 +146,26 @@ export function FocusWidget({ requestedTaskId, startRequest, onStartRequestHandl
       return;
     }
     try {
+      // Cross-tab: re-read the persisted store before starting, so a
+      // stale tab sees a live session started elsewhere (startSession
+      // then refuses) instead of overwriting/deleting it with its own
+      // whole-store write.
+      await Promise.resolve(useStore.persist.rehydrate()).catch(() => {});
+      const live = useStore.getState().focusSession;
+      if (live && (live.status === "running" || live.status === "paused")) {
+        setLockWarning(true);
+        return;
+      }
       const acquired = await acquireSessionLock();
       if (!acquired) {
+        setLockWarning(true);
+        return;
+      }
+      // Re-check INSIDE the lock (wave-3 QA): another tab may have
+      // started a session between the pre-lock check and acquisition.
+      const liveInsideLock = useStore.getState().focusSession;
+      if (liveInsideLock && (liveInsideLock.status === "running" || liveInsideLock.status === "paused")) {
+        releaseSessionLock();
         setLockWarning(true);
         return;
       }
@@ -152,7 +183,6 @@ export function FocusWidget({ requestedTaskId, startRequest, onStartRequestHandl
     }
   }
 
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!startRequest || handledStartRequestRef.current === startRequest.requestId) return;
     handledStartRequestRef.current = startRequest.requestId;
@@ -161,7 +191,9 @@ export function FocusWidget({ requestedTaskId, startRequest, onStartRequestHandl
     setSelectedTaskId(startRequest.taskId);
     panelRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
     void beginSession("focus", Math.max(5, startRequest.durationMinutes), startRequest.taskId);
-  }, [startRequest?.requestId, openTasks]);
+    // beginSession is read at request time; the request-id guard prevents repeats.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startRequest, openTasks, onStartRequestHandled]);
 
   async function getStarterStep() {
     if (!contextTask || starterLoading) return;
@@ -169,7 +201,7 @@ export function FocusWidget({ requestedTaskId, startRequest, onStartRequestHandl
     setStarterError(null);
     setStarterStep(null);
     try {
-      const response = await fetch("/api/ai/focus-step", {
+      const response = await aiFetch("/api/ai/focus-step", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ taskTitle: contextTask.title, taskNotes: contextTask.notes }),
@@ -209,6 +241,9 @@ export function FocusWidget({ requestedTaskId, startRequest, onStartRequestHandl
     }
   }
 
+  const sessionsToday = focusHistory.filter((item) => item.kind === "focus" && item.status === "completed" && new Date(item.startedAt).toDateString() === new Date().toDateString());
+  const minutesToday = Math.round(sessionsToday.reduce((sum, item) => sum + item.focusedMs, 0) / 60_000);
+
   if (immersive) return <section ref={panelRef} id="today-focus" className="w-full" aria-labelledby="focus-heading">
     <div className="mx-auto flex min-h-[min(78vh,820px)] w-full flex-col items-center justify-center px-2 py-7 text-center sm:py-5">
       <p className="text-[10px] font-medium uppercase tracking-[0.28em] text-[#dca75f]">{isBreak ? "A quiet break" : session?.status === "completed" ? "Focus session complete" : "Focus session"}</p>
@@ -225,7 +260,16 @@ export function FocusWidget({ requestedTaskId, startRequest, onStartRequestHandl
       {active ? <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
         {session?.status === "paused" ? <button type="button" className="inline-flex h-[58px] min-w-[164px] items-center justify-center gap-3 rounded-full bg-gradient-to-br from-[#f2c990] to-[#dca762] px-7 text-[14px] font-medium text-[#17110a] shadow-[0_0_36px_rgba(210,151,82,0.12)] transition hover:brightness-105" onClick={() => void runSessionControl(resume)}><Play size={15} fill="currentColor"/> Resume</button> : <button type="button" className="inline-flex h-[58px] min-w-[164px] items-center justify-center gap-3 rounded-full bg-gradient-to-br from-[#f2c990] to-[#dca762] px-7 text-[14px] font-medium text-[#17110a] shadow-[0_0_36px_rgba(210,151,82,0.12)] transition hover:brightness-105" onClick={() => void runSessionControl(pause)}><Pause size={16} fill="currentColor"/> Pause</button>}
         <button type="button" className="inline-flex h-[58px] min-w-[174px] items-center justify-center gap-3 rounded-full border border-white/[0.15] bg-black/20 px-7 text-[14px] text-[#e1d8cd] transition hover:border-white/25 hover:bg-white/[0.04]" onClick={() => void runSessionControl(end)}><X size={15}/> End session</button>
-      </div> : <p className="mt-8 text-[12px] text-white/60" role="status">{session?.status === "completed" ? `Your progress has been saved to ${artifactStyle.charAt(0).toUpperCase() + artifactStyle.slice(1)}.` : session?.status === "ended" ? "This session was saved." : "Choose a duration in the Focus panel."}</p>}
+      </div> : <div className="mt-8 flex flex-col items-center gap-4">
+        <p className="text-[12px] text-white/60" role="status">{session?.status === "completed" ? `Your progress has been saved to ${artifactStyle.charAt(0).toUpperCase() + artifactStyle.slice(1)}.` : session?.status === "ended" ? "This session was saved." : "Start a session without leaving Focus."}</p>
+        <div className="flex flex-wrap items-center justify-center gap-2" aria-label="Focus duration">
+          {PRESETS.map((minutes) => <button key={minutes} type="button" aria-pressed={duration === minutes} onClick={() => setDuration(minutes)} className={`min-h-11 rounded-full border px-4 text-[12px] transition ${duration === minutes ? "border-[#dca762]/70 bg-[#dca762]/15 text-[#f1e6d8]" : "border-white/[0.15] text-white/60 hover:text-white/90"}`}>{minutes} min</button>)}
+        </div>
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          <button type="button" className="inline-flex h-[52px] min-w-[164px] items-center justify-center gap-3 rounded-full bg-gradient-to-br from-[#f2c990] to-[#dca762] px-7 text-[14px] font-medium text-[#17110a] transition hover:brightness-105" onClick={() => void beginSession("focus", duration, session?.taskId && openTasks.some((task) => task.id === session.taskId) ? session.taskId : selectedTask?.id)}><Play size={15} fill="currentColor"/> {session?.status === "completed" || session?.status === "ended" ? "Continue focusing" : "Start focus"}</button>
+          {(session?.status === "completed" || session?.status === "ended") && <button type="button" className="inline-flex h-[52px] min-w-[150px] items-center justify-center gap-3 rounded-full border border-white/[0.15] bg-black/20 px-7 text-[14px] text-[#e1d8cd] transition hover:border-white/25 hover:bg-white/[0.04]" onClick={() => void beginSession("break", 5)}><Timer size={15}/> 5-minute break</button>}
+        </div>
+      </div>}
       {active && <button type="button" onClick={() => void runSessionControl(finish)} className="mt-2 min-h-8 px-3 text-[10px] text-white/35 transition hover:text-white/70">Complete session</button>}
       <div className="mt-8 w-full max-w-[525px] border-t border-[#d0a16a]/20 pt-5 sm:mt-10">
         <div className="flex items-center justify-center gap-4 text-left">
@@ -242,11 +286,12 @@ export function FocusWidget({ requestedTaskId, startRequest, onStartRequestHandl
   </section>;
 
   return (
-    <section ref={panelRef} id="today-focus" className="today-card overflow-hidden rounded-2xl" aria-labelledby="focus-heading">
+    <section ref={panelRef} id="today-focus" className="overflow-hidden rounded-[22px] border border-[var(--border)] bg-[var(--surface)]" aria-labelledby="focus-heading">
       <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] px-5 py-4 sm:px-6">
         <div>
           <h2 id="focus-heading" className="text-[18px] font-medium leading-6 text-fg">Focus</h2>
           <p className="mt-0.5 text-[11px] text-fg-muted">One small step at a time.</p>
+          <p className="mt-1.5 text-[11px] text-fg-muted">{sessionsToday.length ? `${sessionsToday.length} ${sessionsToday.length === 1 ? "session" : "sessions"} done today, ${minutesToday} minutes. ` : ""}<Link href="/focus-world" className="text-gold underline-offset-2 hover:underline">Your focus world</Link> grows with each one.</p>
         </div>
         {active && <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--gold)]/25 bg-[var(--gold-soft)] px-2.5 py-1 text-[10px] text-gold"><span className="h-1.5 w-1.5 rounded-full bg-[var(--gold)] motion-safe:animate-pulse motion-reduce:animate-none" />{isBreak ? "On a break" : session?.status === "paused" ? "Paused" : "In focus"}</span>}
       </div>
@@ -328,6 +373,7 @@ export function FocusWidget({ requestedTaskId, startRequest, onStartRequestHandl
 
         {starterStep && <div className="mt-3 rounded-xl border border-[var(--gold)]/20 bg-[var(--gold-soft)]/35 p-3"><label htmlFor="focus-first-step" className="text-[9px] font-semibold uppercase tracking-[0.12em] text-gold">A small first step · editable</label><textarea id="focus-first-step" rows={2} maxLength={500} className="mt-1 w-full resize-y bg-transparent text-[11px] leading-5 text-fg outline-none focus-visible:ring-1 focus-visible:ring-[var(--gold)]" value={starterStep} onChange={(event) => setStarterStep(event.target.value)} /><button type="button" className="mt-1 min-h-8 text-[10px] text-fg-muted underline-offset-2 hover:text-fg hover:underline" onClick={() => setStarterStep(null)}>Dismiss</button></div>}
         {starterError && <p role="alert" className="mt-2 text-[10px] text-[#d39a76]">{starterError}</p>}
+        <AiDisclosure className="mt-3" />
         <button type="button" disabled={!contextTask || starterLoading} onClick={() => void getStarterStep()} className="mt-3 inline-flex min-h-9 items-center gap-1.5 text-[10px] text-fg-subtle transition hover:text-fg disabled:cursor-not-allowed disabled:opacity-45"><Sparkles size={12} />{starterLoading ? "Finding a small first step…" : "Help me get started"}</button>
 
         {captureOpen && <form onSubmit={saveThought} className="mt-3 rounded-xl border border-[var(--gold)]/20 bg-[var(--surface)]/65 p-3" aria-label="Capture a distraction">

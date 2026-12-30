@@ -1,11 +1,18 @@
 "use client";
 
+import { useGenieClose } from "@/components/ui/transitions";
+import { useEscapeClose } from "@/components/ui/useEscapeClose";
+import { Chip, Field } from "@/components/ui/Chip";
+
+import { aiFetch } from "@/lib/ai-busy";
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { projectList } from "@/lib/projects";
 import type { ProjectKey, Recurrence, Task } from "@/lib/types";
-import { cn } from "@/lib/cn";
+import { AiDisclosure } from "@/components/privacy/AiDisclosure";
+import { outcomeMessage, showToast } from "@/components/ui/Toast";
+import { track } from "@/lib/analytics";
 
 const DURATIONS = [
   { label: "30m", min: 30 },
@@ -38,7 +45,9 @@ export function CreateTaskModal({
   initialRequest?: string;
   deferScheduling?: boolean;
 }) {
-  const createTask = useStore((s) => s.createTask);
+  const createTaskWithOutcome = useStore((s) => s.createTaskWithOutcome);
+  const undoPlacement = useStore((s) => s.undoPlacement);
+  const scheduleUnscheduledTask = useStore((s) => s.scheduleUnscheduledTask);
   const updateTask = useStore((s) => s.updateTask);
   const scheduleTaskAt = useStore((s) => s.scheduleTaskAt);
   const [title, setTitle] = useState("");
@@ -55,6 +64,7 @@ export function CreateTaskModal({
   const [aiClarification, setAiClarification] = useState<string | null>(null);
   const [focusBlockMinutes, setFocusBlockMinutes] = useState(120);
   const [splitIntoSessions, setSplitIntoSessions] = useState(false);
+  const { closing, close } = useGenieClose(open, onOpenChange);
 
   useEffect(() => {
     if (!open) return;
@@ -82,12 +92,14 @@ export function CreateTaskModal({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialRequest, open, task?.id]);
 
+  useEscapeClose(open, close);
+
   if (!open) return null;
 
   function submit() {
     if (!title.trim()) return;
     if (task) {
-      updateTask(task.id, {
+      const editOutcome = updateTask(task.id, {
         title: title.trim(),
         durationMinutes: duration,
         focusBlockMinutes,
@@ -98,11 +110,14 @@ export function CreateTaskModal({
         notes: notes.trim() || undefined,
         colorIndex: colorForProject(project),
       });
+      if (editOutcome.unscheduledMinutes > 0) {
+        showToast({ message: `Saved. ${editOutcome.unscheduledMinutes}m still needs a slot${editOutcome.scheduledMinutes > 0 ? ` (${editOutcome.scheduledMinutes}m placed)` : ""}.` });
+      }
       reset();
-      onOpenChange(false);
+      close();
       return;
     }
-    const taskId = createTask({
+    const outcome = createTaskWithOutcome({
       title: title.trim(),
       durationMinutes: duration,
       focusBlockMinutes,
@@ -115,9 +130,22 @@ export function CreateTaskModal({
     }, {
       autoSchedule: !scheduleAt && !deferScheduling,
     });
-    if (scheduleAt) scheduleTaskAt(taskId, new Date(scheduleAt).toISOString());
+    const taskId = outcome.taskId;
+    if (scheduleAt) {
+      const at = scheduleTaskAt(taskId, new Date(scheduleAt).toISOString());
+      track("first_task_created", { placed: at.ok ? (at.remainderMinutes - at.remainderScheduledMinutes > 0 ? "partial" : "full") : "none", has_deadline: Boolean(deadline) });
+      showToast({ message: at.message });
+    }
+    else if (!deferScheduling) {
+      track("first_task_created", { placed: outcome.unscheduledMinutes === 0 ? "full" : outcome.scheduledMinutes > 0 ? "partial" : "none", has_deadline: Boolean(deadline) });
+      showToast({ message: outcomeMessage(outcome),
+        actionLabel: outcome.placedBlocks.length ? "Undo" : "Find time",
+        onAction: outcome.placedBlocks.length
+          ? () => undoPlacement(outcome.placedBlocks.map((b) => b.id))
+          : () => { const r = scheduleUnscheduledTask(taskId); showToast({ message: r.scheduledMinutes > 0 ? `Placed ${r.scheduledMinutes}m` : "Still no room this week — adjust your hours in Settings, then Find time." }); } });
+    }
     reset();
-    onOpenChange(false);
+    close();
     onCreated?.(taskId);
   }
 
@@ -144,7 +172,7 @@ export function CreateTaskModal({
     setAiClarification(null);
     try {
       const now = new Date();
-      const response = await fetch("/api/ai/interpret-task", {
+      const response = await aiFetch("/api/ai/interpret-task", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -173,26 +201,28 @@ export function CreateTaskModal({
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay)] p-4 fade-in sm:p-6"
-      onClick={() => onOpenChange(false)}
+      onClick={() => close()}
     >
       <div
-        className="card-raised max-h-[calc(100vh-2rem)] w-full max-w-lg overflow-y-auto p-5 fade-in sm:p-6"
+        role="dialog" aria-modal="true" aria-label={task ? "Edit task" : "New task"}
+        className={`card-raised max-h-[calc(100vh-2rem)] w-full max-w-lg overflow-y-auto p-5 fade-in sm:p-6 ${closing ? "genie-closing" : ""}`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-5 flex items-center justify-between">
           <h2 className="h2 text-fg">{task ? "Edit task" : mode === "ai" ? "Tell Aevia what needs doing" : "Review your task"}</h2>
-          <button className="btn-ghost btn h-8 w-8 p-0" onClick={() => onOpenChange(false)}>
+          <button className="btn-ghost btn h-8 w-8 p-0" onClick={() => close()} aria-label="Close">
             <X size={14} />
           </button>
         </div>
 
-        <div className="mb-5 flex gap-2">
-          <button className={`chip cursor-pointer ${mode === "ai" ? "border-[var(--gold)] bg-[var(--gold-soft)] text-fg" : "hover:text-fg"}`} onClick={() => setMode("ai")}>Describe it</button>
-          <button className={`chip cursor-pointer ${mode === "manual" ? "border-[var(--gold)] bg-[var(--gold-soft)] text-fg" : "hover:text-fg"}`} onClick={() => setMode("manual")}>Enter details</button>
+        <div className="mb-5 flex gap-2" role="group" aria-label="Task entry mode">
+          <Chip selected={mode === "ai"} onClick={() => setMode("ai")}>Describe it</Chip>
+          <Chip selected={mode === "manual"} onClick={() => setMode("manual")}>Enter details</Chip>
         </div>
 
         {mode === "ai" ? (
           <div className="space-y-4">
+            <AiDisclosure />
             <Field label="What do you need to finish?">
               <textarea
                 className="input"
@@ -223,18 +253,9 @@ export function CreateTaskModal({
           <Field label="Duration">
             <div className="flex flex-wrap gap-1.5">
               {DURATIONS.map((d) => (
-                <button
-                  key={d.min}
-                  onClick={() => setDuration(d.min)}
-                  className={cn(
-                    "chip cursor-pointer transition-colors",
-                    duration === d.min
-                      ? "bg-[var(--gold-soft)] text-fg border-[var(--gold)]"
-                      : "hover:text-fg"
-                  )}
-                >
+                <Chip key={d.min} selected={duration === d.min} className="transition-colors" onClick={() => setDuration(d.min)}>
                   {d.label}
-                </button>
+                </Chip>
               ))}
               <input
                 type="number"
@@ -288,18 +309,9 @@ export function CreateTaskModal({
           <Field label="Repeat">
             <div className="flex flex-wrap gap-1.5">
               {RECURRENCES.map((r) => (
-                <button
-                  key={r.value}
-                  onClick={() => setRecurrence(r.value)}
-                  className={cn(
-                    "chip cursor-pointer transition-colors",
-                    recurrence === r.value
-                      ? "bg-[var(--gold-soft)] text-fg border-[var(--gold)]"
-                      : "hover:text-fg"
-                  )}
-                >
+                <Chip key={r.value} selected={recurrence === r.value} className="transition-colors" onClick={() => setRecurrence(r.value)}>
                   {r.label}
-                </button>
+                </Chip>
               ))}
             </div>
           </Field>
@@ -323,7 +335,7 @@ export function CreateTaskModal({
         )}
 
         <div className="mt-6 flex items-center justify-end gap-2">
-          <button className="btn" onClick={() => onOpenChange(false)}>
+          <button className="btn" onClick={() => close()}>
             Cancel
           </button>
           {mode === "ai" ? (
@@ -359,11 +371,3 @@ function toLocalDateTime(value: string): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <label className="block">
-      <div className="mb-1.5 wordmark text-[10px] text-fg-muted">{label}</div>
-      {children}
-    </label>
-  );
-}

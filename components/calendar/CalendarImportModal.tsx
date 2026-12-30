@@ -1,11 +1,14 @@
 "use client";
 
+import { aiFetch } from "@/lib/ai-busy";
 import { useMemo, useRef, useState } from "react";
 import { CalendarDays, Check, ChevronLeft, ChevronRight, FileImage, FileText, ImagePlus, LoaderCircle, Sparkles, Upload, X } from "lucide-react";
+import { AiDisclosure } from "@/components/privacy/AiDisclosure";
 import { addDays, addMonths, subDays } from "date-fns";
 import type { CalendarEvent } from "@/lib/types";
 import { calendarEventInterval, findCalendarOverlaps } from "@/lib/calendar-conflicts";
-import { parseIcsCalendar } from "@/lib/ics-import";
+import { markIcsImportSelection, parseIcsCalendarDetailed } from "@/lib/ics-import";
+import { useEscapeClose } from "@/components/ui/useEscapeClose";
 
 type ImportKind = Extract<CalendarEvent["kind"], "meeting" | "task" | "focus">;
 type ExtractedEvent = {
@@ -19,6 +22,10 @@ type ExtractedEvent = {
   needsReview: boolean;
   selected: boolean;
   allDay?: boolean;
+  allDayDate?: string;
+  icsUid?: string;
+  alreadyImported?: boolean;
+  availability?: "free";
 };
 type Step = "upload" | "review" | "preview" | "success";
 type ImportOverlap = {
@@ -48,13 +55,16 @@ export function CalendarImportModal({ open, onClose, events, onImport }: {
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState("");
+  const [importNotice, setImportNotice] = useState("");
   const [overlapsAcknowledged, setOverlapsAcknowledged] = useState(false);
   const [rangeStart, setRangeStart] = useState(() => toLocalDateValue(new Date()));
   const [rangeEnd, setRangeEnd] = useState(() => toLocalDateValue(subDays(addMonths(new Date(), 1), 1)));
   const [rangePreset, setRangePreset] = useState<string | null>("month");
 
   const selectedItems = useMemo(() => items.filter((item) => item.selected), [items]);
-  const missingDetails = selectedItems.some((item) => !item.startTime || item.durationMinutes < 5);
+  const missingDetails = selectedItems.some((item) =>
+    !item.title.trim() || !parseLocalDateInput(item.date) || !item.startTime ||
+    !(item.durationMinutes >= 5) || item.durationMinutes > 10080);
   const needsReview = selectedItems.some((item) => item.needsReview);
   const overlaps = useMemo(() => {
     const collisions = new Map<string, ImportOverlap[]>();
@@ -72,6 +82,8 @@ export function CalendarImportModal({ open, onClose, events, onImport }: {
         durationMinutes: item.durationMinutes,
         kind: item.kind,
         allDay: item.allDay,
+        allDayDate: item.allDayDate,
+        availability: item.availability,
         origin: "user" as const,
       } satisfies CalendarEvent];
     });
@@ -111,11 +123,13 @@ export function CalendarImportModal({ open, onClose, events, onImport }: {
     [overlaps]
   );
 
+  useEscapeClose(open, () => { reset(); onClose(); });
+
   if (!open) return null;
 
   function reset() {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
-    setStep("upload"); setFile(null); setPreviewUrl(""); setItems([]); setBusy(false); setError(""); setOverlapsAcknowledged(false);
+    setStep("upload"); setFile(null); setPreviewUrl(""); setItems([]); setBusy(false); setError(""); setImportNotice(""); setOverlapsAcknowledged(false);
   }
   function close() { reset(); onClose(); }
 
@@ -163,8 +177,28 @@ export function CalendarImportModal({ open, onClose, events, onImport }: {
     setFile(nextFile);
     setBusy(true);
     try {
-      const parsed = parseIcsCalendar(await nextFile.text(), rangeStart, rangeEnd);
-      setItems(parsed.map((item, index) => ({ ...item, id: "ics-" + index, selected: true })));
+      const parsed = parseIcsCalendarDetailed(await nextFile.text(), rangeStart, rangeEnd);
+      if (!parsed.items.length) {
+        throw new Error(parsed.skipped[0]
+          ? `No importable events in this file. First problem: ${parsed.skipped[0].title} — ${parsed.skipped[0].reason}.`
+          : "No importable events were found in this .ics file.");
+      }
+      // Re-import dedupe: already-imported items arrive deselected.
+      // Identity-based marking keeps exactly one copy of an in-file
+      // duplicate selected (QA P2).
+      const marked = markIcsImportSelection(parsed.items, events);
+      const alreadyImported = marked.filter((entry) => entry.alreadyImported);
+      setItems(marked.map(({ item, alreadyImported: already, selected }, index) => ({
+        ...item,
+        id: "ics-" + index,
+        alreadyImported: already,
+        selected,
+      })));
+      const notices: string[] = [];
+      if (alreadyImported.length) notices.push(`${alreadyImported.length} item(s) already imported and deselected.`);
+      if (parsed.skipped.length) notices.push(`${parsed.skipped.length} event(s) could not be read and were skipped (${parsed.skipped.slice(0, 3).map((entry) => `${entry.title}: ${entry.reason}`).join("; ")}).`);
+      if (parsed.truncated) notices.push("This file has more than 500 events in range; only the first 500 are shown. Import a shorter range for the rest.");
+      setImportNotice(notices.join(" "));
       setStep("review");
     } catch (e) {
       setFile(null);
@@ -185,7 +219,7 @@ export function CalendarImportModal({ open, onClose, events, onImport }: {
     try {
       const image = await readAsDataUrl(nextFile);
       const localDate = new Intl.DateTimeFormat("en-CA").format(new Date());
-      const response = await fetch("/api/ai/import-calendar", {
+      const response = await aiFetch("/api/ai/import-calendar", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ image, mimeType: nextFile.type, today: localDate, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
       });
@@ -193,7 +227,7 @@ export function CalendarImportModal({ open, onClose, events, onImport }: {
       if (!response.ok) throw new Error(payload.error || "Calendar analysis failed.");
       const extracted = Array.isArray(payload.events) ? payload.events as Omit<ExtractedEvent, "id" | "selected">[] : [];
       if (!extracted.length) throw new Error("No timed events were readable. Try a sharper screenshot with the dates and times visible.");
-      setItems(extracted.map((item, index) => ({ ...item, id: `import-${index}`, selected: true })));
+      setItems(extracted.map((item, index) => ({ ...item, id: `import-${index}`, selected: !item.needsReview })));
       setStep("review");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Calendar analysis failed. Please try another screenshot.");
@@ -206,18 +240,28 @@ export function CalendarImportModal({ open, onClose, events, onImport }: {
   }
 
   function commitImport() {
-    const ready = selectedItems.filter((item) => item.startTime && item.durationMinutes >= 5);
-    onImport(ready.map((item) => ({
-      title: item.title.trim(),
-      start: new Date(`${item.date}T${item.startTime}`).toISOString(),
-      durationMinutes: item.durationMinutes,
-      kind: item.kind,
-      allDay: item.allDay,
-      origin: "user" as const,
-      locked: true,
-      project: "personal" as const,
-    })));
-    setStep("success");
+    try {
+      const ready = selectedItems.filter((item) =>
+        item.title.trim() && parseLocalDateInput(item.date) && item.startTime &&
+        item.durationMinutes >= 5 && item.durationMinutes <= 10080);
+      if (!ready.length) { setError("Nothing valid to import. Check dates, titles, and durations."); return; }
+      onImport(ready.map((item) => ({
+        title: item.title.trim().slice(0, 300),
+        start: new Date(`${item.date}T${item.startTime}`).toISOString(),
+        durationMinutes: item.allDay ? Math.max(1440, Math.round(item.durationMinutes / 1440) * 1440) : item.durationMinutes,
+        kind: item.kind,
+        allDay: item.allDay,
+        allDayDate: item.allDay ? item.date : undefined,
+        icsUid: item.icsUid,
+        availability: item.availability,
+        origin: "user" as const,
+        locked: true,
+        project: "personal" as const,
+      })));
+      setStep("success");
+    } catch {
+      setError("Import failed. Check the selected dates and times, then try again.");
+    }
   }
 
   const range = selectedItems.length ? selectedItems.map((item) => item.date).sort() : [];
@@ -246,6 +290,7 @@ export function CalendarImportModal({ open, onClose, events, onImport }: {
           <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl border border-[var(--gold)]/25 bg-[var(--gold)]/10 text-gold"><CalendarDays size={22} /></div>
           <p className="mt-4 text-sm text-fg">Import a calendar</p>
           <p className="mx-auto mt-1 max-w-md text-xs leading-5 text-fg-muted">Upload a calendar screenshot or .ics file. Choose which dates to import from .ics files, then review events and overlaps before adding them.</p>
+          <AiDisclosure storageKey="aevia-ai-screenshot-disclosure-dismissed" className="mx-auto mt-4 max-w-md text-left">Calendar <strong className="font-medium text-fg">screenshots</strong> are sent to <strong className="font-medium text-fg">Groq</strong>, our AI provider, to read the events. Only upload screenshots you are comfortable sharing, and review extracted events before adding them.{" "}</AiDisclosure>
           <div className="mt-5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/35 p-4 text-left">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div><p className="text-xs text-fg">Import date range</p><p className="mt-1 text-[10px] text-fg-subtle">Applies to .ics files, including repeating events</p></div>
@@ -256,6 +301,8 @@ export function CalendarImportModal({ open, onClose, events, onImport }: {
               <label className="text-[10px] text-fg-subtle">Through<input type="date" value={rangeEnd} min={rangeStart} onChange={(event) => updateRangeEnd(event.target.value)} className="mt-1 h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 text-xs text-fg outline-none focus:border-gold" /></label>
             </div>
           </div>
+          {/* Local blob preview; next/image cannot optimize object URLs. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
           {previewUrl && <img src={previewUrl} alt="Selected calendar screenshot" className="mx-auto mt-5 max-h-40 max-w-full rounded-lg border border-[var(--border)] object-contain" />}
           <div onDragEnter={(e) => { e.preventDefault(); setDragging(true); }} onDragOver={(e) => e.preventDefault()} onDragLeave={() => setDragging(false)} onDrop={(e) => { e.preventDefault(); setDragging(false); const dropped = e.dataTransfer.files[0]; if (dropped) handleFile(dropped); }} className={`mt-5 flex min-h-44 w-full flex-col items-center justify-center rounded-xl border border-dashed px-5 transition ${dragging ? "border-gold bg-[var(--gold)]/10" : "border-[var(--border-strong)] bg-[var(--surface-2)]/40"}`}>
             {busy ? <><LoaderCircle size={25} className="animate-spin text-gold" /><span className="mt-3 text-sm text-fg">{file?.name.toLowerCase().endsWith(".ics") ? "Reading calendar events" : "Finding events and times"}</span><span className="mt-1 text-xs text-fg-muted">This may take a few seconds…</span></> : <><ImagePlus size={24} className="text-gold" /><span className="mt-3 text-sm text-fg">Drop a screenshot or .ics file here</span><span className="mt-1 text-xs text-fg-muted">or choose a file from your device</span><span className="mt-4 flex flex-wrap justify-center gap-2"><button type="button" className="btn btn-gold h-9 px-4" onClick={() => inputRef.current?.click()}><Upload size={13} />Choose screenshot</button><button type="button" className="btn h-9 px-4" onClick={() => icsInputRef.current?.click()}><FileText size={13} />Choose .ics file</button></span><span className="mt-3 text-[10px] text-fg-subtle">PNG, JPG, WebP, or ICS · Up to 8 MB</span></>}
@@ -271,6 +318,8 @@ export function CalendarImportModal({ open, onClose, events, onImport }: {
             <button className="btn h-8 px-3 text-[11px]" onClick={() => { setStep("upload"); setError(""); }}>Choose another file</button>
           </div>
           <div className="mb-3 flex items-center justify-between text-[11px] text-fg-subtle"><span>Confirm dates, times, and event types</span><button className="text-gold hover:underline" onClick={() => { setOverlapsAcknowledged(false); setItems((current) => current.map((item) => ({ ...item, selected: !current.every((row) => row.selected) }))); }}>{items.every((item) => item.selected) ? "Deselect all" : "Select all"}</button></div>
+          {importNotice && <p role="status" className="mb-3 rounded-lg border border-[var(--border)] bg-[var(--surface-2)]/45 px-3 py-2 text-[11px] leading-4 text-fg-muted">{importNotice}</p>}
+          {error && <p role="alert" className="mb-3 rounded-lg border border-red-400/20 bg-red-400/5 px-3 py-2 text-[11px] text-red-300">{error}</p>}
           {overlapCount > 0 && <p className="mb-3 rounded-lg border border-amber-300/25 bg-amber-300/5 px-3 py-2 text-[11px] leading-4 text-amber-100">Aevia flagged {overlapCount} overlapping pair{overlapCount === 1 ? "" : "s"}. Review the shared times below before importing.</p>}
           <div className="space-y-2">
             {items.map((item) => <div key={item.id} className={`rounded-xl border p-3 transition ${item.selected ? "border-[var(--border)] bg-[var(--surface-2)]/45" : "border-[var(--border)]/50 opacity-55"}`}>
@@ -284,6 +333,7 @@ export function CalendarImportModal({ open, onClose, events, onImport }: {
                   <label className="text-[10px] text-fg-subtle">Type<select value={item.kind} onChange={(e) => updateItem(item.id, { kind: e.target.value as ImportKind })} className="mt-1 h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 text-xs text-fg outline-none focus:border-gold">{Object.entries(KIND_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
                 </div>
               </div>
+              {item.alreadyImported && <p className="ml-7 mt-2 text-[10px] text-fg-subtle">Already imported — deselected to avoid a duplicate. Select it only if you want a second copy.</p>}
               {item.selected && item.needsReview && <div className="ml-7 mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300/20 bg-amber-300/5 px-3 py-2">
                 <p className="text-[10px] leading-4 text-amber-100">{item.durationMinutes >= 240 ? "Long block: confirm this is inside the timed grid, not an all-day banner." : "Check this event’s title and time; the screenshot reader is uncertain."}</p>
                 <button type="button" className="btn h-7 shrink-0 px-2 text-[10px]" onClick={() => updateItem(item.id, { needsReview: false })}>Confirm event</button>

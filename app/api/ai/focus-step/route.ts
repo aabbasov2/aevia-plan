@@ -1,14 +1,18 @@
 import { NextResponse } from "next/server";
-import { requireApiUser } from "@/lib/api-guard";
+import { requireAiUser } from "@/lib/api-guard";
+import { isUsableFocusStep } from "@/lib/ai-parse";
+import { reserveAiCall } from "@/lib/ai-quota";
+import { bodyTooLarge } from "@/lib/ai-request";
 import { generateGroqContent } from "@/lib/groq";
 
 export const maxDuration = 30;
 
 export async function POST(request: Request) {
-  const guard = await requireApiUser(request, "ai-focus-step", 30);
+  const guard = await requireAiUser(request);
   if (guard.response) return guard.response;
   if (!process.env.GROQ_API_KEY) return NextResponse.json({ error: "Aevia AI is temporarily unavailable. Please try again later." }, { status: 503 });
 
+  if (bodyTooLarge(request.headers, 16 * 1024)) return NextResponse.json({ error: "Send a task to get a small first step." }, { status: 400 });
   let body: { taskTitle?: unknown; taskNotes?: unknown };
   try {
     body = await request.json();
@@ -20,6 +24,20 @@ export async function POST(request: Request) {
   const taskNotes = typeof body.taskNotes === "string" ? body.taskNotes.trim().slice(0, 1200) : "";
   if (!taskTitle) return NextResponse.json({ error: "Choose a task first so Aevia can suggest a relevant step." }, { status: 400 });
 
+  // Reserve tier quota + check spend ceiling only now, so validation
+  // errors and deterministic shortcuts never consume AI allowance.
+  const reservation = await reserveAiCall({
+    userId: guard.userId,
+    plan: guard.plan,
+    idempotencyKey: request.headers.get("idempotency-key"),
+  });
+  if (!reservation.allowed) {
+    return NextResponse.json(reservation.body, {
+      status: reservation.status,
+      headers: { "Retry-After": String(reservation.retryAfterSeconds) },
+    });
+  }
+
   try {
     const response = await generateGroqContent({
       systemInstruction: { parts: [{ text: [
@@ -29,14 +47,18 @@ export async function POST(request: Request) {
         "Do not make a plan, create a task, change the calendar, or answer unrelated requests. Return plain text, one sentence, no markdown.",
       ].join(" ") }] },
       contents: [{ role: "user", parts: [{ text: `Task title: ${taskTitle}\nTask notes: ${taskNotes || "(none provided)"}` }] }],
-      generationConfig: { temperature: 0.3, maxOutputTokens: 100 },
-    });
-    if (!response.ok) return NextResponse.json({ error: "Aevia couldn't suggest a first step just now. Your focus session is unchanged." }, { status: 502 });
+      // GPT-OSS reasoning tokens draw from the same completion budget:
+      // a 100-token cap at default effort can return empty content.
+      // Low effort + 300 cap leaves room; visible output is sliced below.
+      generationConfig: { temperature: 0.3, maxOutputTokens: 300, reasoningEffort: "low" },
+    }, { route: "focus-step", spendReserveMicroEur: reservation.spendReserveMicroEur, userId: guard.userId, onSpendRecorded: reservation.markSpendRecorded, validateText: isUsableFocusStep });
+    if (!response.ok) { await reservation.refund(); return NextResponse.json({ error: "Aevia couldn't suggest a first step just now. Your focus session is unchanged." }, { status: 502 }); }
     const data = await response.json();
     const step = data.candidates?.[0]?.content?.parts?.map((part: { text?: string }) => part.text ?? "").join("").trim();
-    if (typeof step !== "string" || !step) return NextResponse.json({ error: "Aevia didn't return a first step. Your focus session is unchanged." }, { status: 502 });
+    if (!isUsableFocusStep(step)) { await reservation.refund(); return NextResponse.json({ error: "Aevia didn't return a first step. Your focus session is unchanged." }, { status: 502 }); }
     return NextResponse.json({ step: step.slice(0, 500) });
   } catch {
+    await reservation.refund();
     return NextResponse.json({ error: "Aevia couldn't connect right now. Your focus session is unchanged." }, { status: 502 });
   }
 }

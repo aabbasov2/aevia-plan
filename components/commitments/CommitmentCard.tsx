@@ -1,16 +1,19 @@
 "use client";
 
-import { Repeat, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { Pencil, Repeat, Trash2 } from "lucide-react";
 import { blockColor, PROJECTS } from "@/lib/projects";
 import { cadenceLabel, nextDueLabel } from "@/lib/commitments";
 import { humanDuration } from "@/lib/time";
 import type { Commitment } from "@/lib/types";
 import { useStore } from "@/lib/store";
+import { CreateCommitmentModal } from "./CreateCommitmentModal";
 
 export function CommitmentCard({ c }: { c: Commitment }) {
   const project = PROJECTS[c.project];
   const remove = useStore((s) => s.removeCommitment);
-  return (
+  const [editing, setEditing] = useState(false);
+  return (<>
     <div className="group card p-4 transition-colors hover:border-[var(--border-strong)]">
       <div className="flex items-start gap-3">
         <div
@@ -49,6 +52,14 @@ export function CommitmentCard({ c }: { c: Commitment }) {
           )}
         </div>
         <button
+          onClick={() => setEditing(true)}
+          className="btn btn-ghost h-7 w-7 p-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+          aria-label="Edit commitment"
+          title="Edit commitment"
+        >
+          <Pencil size={13} />
+        </button>
+        <button
           onClick={() => remove(c.id)}
           className="btn btn-ghost h-7 w-7 p-0 opacity-0 transition-opacity group-hover:opacity-100"
           aria-label="Remove commitment"
@@ -57,5 +68,6 @@ export function CommitmentCard({ c }: { c: Commitment }) {
         </button>
       </div>
     </div>
-  );
+    <CreateCommitmentModal open={editing} onOpenChange={setEditing} commitment={c} />
+  </>);
 }

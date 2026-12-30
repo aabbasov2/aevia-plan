@@ -1,4 +1,8 @@
 import { NextResponse } from "next/server";
+import { requireAiUser } from "@/lib/api-guard";
+import { commandOutputUseless, isEventKind, isJsonObjectText, resolveToday, validTimeZone } from "@/lib/ai-parse";
+import { reserveAiCall } from "@/lib/ai-quota";
+import { bodyTooLarge } from "@/lib/ai-request";
 import { generateGroqContent } from "@/lib/groq";
 
 export const maxDuration = 30;
@@ -65,7 +69,7 @@ function firstMeetingAnswer(message: string, today: string, timeZone: string, co
   const eventDate = resolveWeekdayDate(weekdayMatch[0], today);
   const rawEvents = (context as Record<string, unknown>).events;
   const events = Array.isArray(rawEvents) ? rawEvents as Array<Record<string, unknown>> : [];
-  const meetings = events
+  const meetings = events.slice(0, 500)
     .filter((event) => typeof event.start === "string" && typeof event.title === "string" && event.kind === "meeting" && localDateInTimeZone(event.start, timeZone) === eventDate)
     .sort((a, b) => new Date(String(a.start)).getTime() - new Date(String(b.start)).getTime());
   const label = new Intl.DateTimeFormat("en", { timeZone, weekday: "long", month: "long", day: "numeric" }).format(new Date(`${eventDate}T12:00:00Z`));
@@ -167,8 +171,13 @@ function extractTaskTitle(text: string) {
 }
 
 export async function POST(request: Request) {
-  if (!process.env.GROQ_API_KEY) return NextResponse.json({ error: "Groq is not configured. Add GROQ_API_KEY to .env.local and restart Aevia." }, { status: 503 });
+  const guard = await requireAiUser(request);
+  if (guard.response) return guard.response;
+  if (!process.env.GROQ_API_KEY) return NextResponse.json({ error: "Aevia AI is temporarily unavailable. Please try again later." }, { status: 503 });
 
+  if (bodyTooLarge(request.headers, 256 * 1024)) {
+    return NextResponse.json({ error: "Send a valid Aevia request." }, { status: 400 });
+  }
   let body: { message?: unknown; history?: unknown; context?: unknown; today?: unknown; timeZone?: unknown };
   try {
     body = await request.json();
@@ -179,8 +188,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: `Requests must be between 1 and ${MAX_INPUT_LENGTH} characters.` }, { status: 400 });
   }
 
-  const today = validDate(body.today) ? body.today : new Date().toISOString().slice(0, 10);
-  const timeZone = typeof body.timeZone === "string" && body.timeZone.length <= 80 ? body.timeZone : "UTC";
+  const today = resolveToday(body.today);
+  const timeZone = validTimeZone(body.timeZone);
   const weekdayDate = resolveWeekdayDate(body.message.trim(), today);
   const isEventCreationRequest = /\b(?:schedule|book|add|create|put)\b/i.test(body.message) && /\b(?:meeting|event|call)\b/i.test(body.message);
   const history = Array.isArray(body.history)
@@ -218,6 +227,20 @@ export async function POST(request: Request) {
     });
   }
 
+  // Reserve tier quota + check spend ceiling only now, so validation
+  // errors and deterministic shortcuts never consume AI allowance.
+  const reservation = await reserveAiCall({
+    userId: guard.userId,
+    plan: guard.plan,
+    idempotencyKey: request.headers.get("idempotency-key"),
+  });
+  if (!reservation.allowed) {
+    return NextResponse.json(reservation.body, {
+      status: reservation.status,
+      headers: { "Retry-After": String(reservation.retryAfterSeconds) },
+    });
+  }
+
   try {
     const response = await generateGroqContent({
       systemInstruction: { parts: [{ text: [
@@ -240,9 +263,10 @@ export async function POST(request: Request) {
         { role: "user", parts: [{ text: `Current date: ${today}\nTimezone: ${timeZone}\nCurrent task and calendar context (JSON): ${context}\nCurrent request: ${body.message.trim()}` }] },
       ],
       generationConfig: { responseMimeType: "application/json", responseSchema, temperature: 0.45 },
-    });
+    }, { route: "interpret-command", spendReserveMicroEur: reservation.spendReserveMicroEur, userId: guard.userId, onSpendRecorded: reservation.markSpendRecorded, validateText: isJsonObjectText });
 
     if (!response.ok) {
+      await reservation.refund();
       const errorBody = await response.json().catch(() => null);
       console.error("Groq command interpretation failed", response.status, errorBody?.error?.code ?? "unknown");
       return NextResponse.json({ error: "Aevia couldn't understand that request just now. Try again." }, { status: 502 });
@@ -250,7 +274,7 @@ export async function POST(request: Request) {
 
     const payload = await response.json();
     const text = payload.candidates?.[0]?.content?.parts?.map((part: { text?: string }) => part.text ?? "").join("");
-    if (!text) return NextResponse.json({ error: "Aevia received an empty response. Please try again." }, { status: 502 });
+    if (!text) { await reservation.refund(); return NextResponse.json({ error: "Aevia received an empty response. Please try again." }, { status: 502 }); }
     const parsed = JSON.parse(text);
     if (describesCountedWork(body.message.trim())) parsed.intent = "create_task";
     if (isEventCreationRequest && weekdayDate && ["create_event", "clarify"].includes(parsed.intent)) {
@@ -259,18 +283,38 @@ export async function POST(request: Request) {
     }
     const intents = ["create_task", "create_event", "plan_week", "summarize", "risks", "availability", "recover", "clarify", "chat", "out_of_scope"];
     if (!intents.includes(parsed.intent) || typeof parsed.clarification !== "string" || typeof parsed.response !== "string") {
+      await reservation.refund();
       return NextResponse.json({ error: "Aevia couldn't verify that request. Try rephrasing it." }, { status: 502 });
+    }
+
+    if (commandOutputUseless(parsed)) {
+      await reservation.refund();
+      return NextResponse.json({ error: "Aevia couldn't verify that request. Try rephrasing it." }, { status: 502 });
+    }
+    // eventKind is an enum, not pass-through model text.
+    if (!isEventKind(parsed.eventKind)) {
+      if (parsed.intent === "create_event") {
+        await reservation.refund();
+        return NextResponse.json({ intent: "clarify", clarification: "What kind of event is that — a meeting, a task, or focus time?" });
+      }
+      parsed.eventKind = "meeting";
     }
 
     let resolvedRange: { start: string; end: string } | null = null;
     if (["summarize", "risks", "availability", "plan_week"].includes(parsed.intent)) {
-      if (typeof parsed.period !== "string") return NextResponse.json({ error: "Aevia couldn't verify the requested time period." }, { status: 502 });
+      if (typeof parsed.period !== "string") { await reservation.refund(); return NextResponse.json({ error: "Aevia couldn't verify the requested time period." }, { status: 502 }); }
       resolvedRange = resolvePeriod(parsed.period, today, parsed.intent, parsed.rangeStart, parsed.rangeEnd);
-      if (!resolvedRange) return NextResponse.json({ intent: "clarify", clarification: "Which date or period should I look at?" });
+      if (!resolvedRange) { await reservation.refund(); return NextResponse.json({ intent: "clarify", clarification: "Which date or period should I look at?" }); }
       const rangeLength = (Date.parse(`${resolvedRange.end}T00:00:00Z`) - Date.parse(`${resolvedRange.start}T00:00:00Z`)) / 86_400_000;
-      if (rangeLength > 92) return NextResponse.json({ error: "Please ask about a period of up to three months." }, { status: 400 });
+      if (rangeLength > 92) { await reservation.refund(); return NextResponse.json({ error: "Please ask about a period of up to three months." }, { status: 400 }); }
       if (parsed.intent === "plan_week" && rangeLength > 6) {
+        await reservation.refund();
         return NextResponse.json({ intent: "clarify", clarification: "Aevia plans one work week at a time. Which week should I schedule?" });
+      }
+      if (parsed.intent === "plan_week" && resolvedRange.end < today) {
+        // Never replan a past week.
+        await reservation.refund();
+        return NextResponse.json({ intent: "clarify", clarification: "That week is already over. Which upcoming week should I schedule?" });
       }
     }
 
@@ -278,7 +322,12 @@ export async function POST(request: Request) {
       const validTime = typeof parsed.eventStartTime === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(parsed.eventStartTime);
       const validDuration = Number.isInteger(parsed.eventDurationMinutes) && parsed.eventDurationMinutes >= 5 && parsed.eventDurationMinutes <= 480;
       if (!validDate(parsed.eventDate) || !validTime || !validDuration || typeof parsed.eventTitle !== "string" || !parsed.eventTitle.trim()) {
+        await reservation.refund();
         return NextResponse.json({ intent: "clarify", clarification: parsed.clarification.trim().slice(0, 240) || "What date, start time, and duration should I put on your calendar?" });
+      }
+      if (parsed.eventDate < today) {
+        await reservation.refund();
+        return NextResponse.json({ intent: "clarify", clarification: "That date is in the past. Which upcoming day should I put it on?" });
       }
     }
 
@@ -295,7 +344,8 @@ export async function POST(request: Request) {
       response: parsed.response.trim().slice(0, 2000),
     });
   } catch (error) {
+    await reservation.refund();
     console.error("Groq command request failed", error instanceof Error ? error.name : "unknown error");
-    return NextResponse.json({ error: "Aevia couldn't reach Groq just now. Please try again." }, { status: 502 });
+    return NextResponse.json({ error: "Aevia AI couldn't be reached just now. Please try again." }, { status: 502 });
   }
 }

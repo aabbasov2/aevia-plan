@@ -3,6 +3,7 @@
 import { useStore } from "@/lib/store";
 import { derivePlanHealth } from "@/lib/plan-health";
 import { Check, AlertTriangle, Clock } from "lucide-react";
+import Link from "next/link";
 
 export function PlanHealthCard() {
   const tasks = useStore((s) => s.tasks);
@@ -59,7 +60,7 @@ export function PlanHealthCard() {
             You need {health.shortfallHours}h before {health.deadlineLabel}.
           </p>
           <div className="mt-4">
-            <button className="btn btn-ghost text-fg">Review deadlines →</button>
+            <Link href="/tasks" className="btn btn-ghost text-fg">Review deadlines →</Link>
           </div>
         </>
       )}
