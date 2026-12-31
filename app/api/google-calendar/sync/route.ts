@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
+import { requireApiUser } from "@/lib/api-guard";
 import {
-  getAeviaUser,
   getGoogleAccessToken,
   getGoogleConnection,
   googleApiRequest,
@@ -101,8 +101,13 @@ async function mapWithConcurrency<T>(items: T[], limit: number, run: (item: T) =
 }
 
 export async function POST(request: Request) {
-  const user = await getAeviaUser();
-  if (!user) return NextResponse.json({ error: "Sign in to sync Google Calendar." }, { status: 401 });
+  // Shared guard (SEC-AUTHZ-01): auth + fail-closed Origin check + rate
+  // bucket. This handler previously authenticated in-handler only, so a
+  // cross-site POST riding the session cookie could drive a sync (CSRF)
+  // and nothing rate-limited it.
+  const guard = await requireApiUser(request, "google-calendar-sync");
+  if (guard.response) return guard.response;
+  const user = { id: guard.userId };
   if (!googleCalendarIsConfigured()) return NextResponse.json({ error: "Google Calendar is not configured yet." }, { status: 503 });
   const payload = await request.json().catch(() => null);
   if (!payload || !Array.isArray(payload.events) || payload.events.length > 5000) {

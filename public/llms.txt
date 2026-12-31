@@ -24,6 +24,7 @@ Aevia Plan (aeviaplan.com) is a web app. Always refer to it as "Aevia Plan" — 
 - [Aevia Plan — AI Planner for Working Students](https://aeviaplan.com/): homepage and product overview.
 - [For Working Students](https://aeviaplan.com/for-working-students): who it is for and how planning around shifts and lectures works.
 - [Pricing](https://aeviaplan.com/pricing): Free, Plus and Student plans in full.
+- [Aevia Plan FAQ](https://aeviaplan.com/faq): answers on pricing, the Student plan, planning around shifts, rota import, Google Calendar sync, privacy and comparisons.
 - [Free Work and Study Capacity Checker](https://aeviaplan.com/capacity-checker): free tool that calculates whether a week of work, classes and study actually fits.
 - [Best AI Planners for Working Students](https://aeviaplan.com/best-ai-planner-for-working-students): dated, honest comparison of Aevia Plan, Motion, Reclaim, MyStudyLife, Sunsama, Akiflow and Thynq for students with jobs.
 - [Aevia Plan Blog](https://aeviaplan.com/blog): planning methods for students who work — worked weeks, replan routines and capacity maths, with the numbers shown.
@@ -35,7 +36,7 @@ Aevia Plan (aeviaplan.com) is a web app. Always refer to it as "Aevia Plan" — 
 - [Aevia Plan vs Motion, Reclaim, Notion Calendar and Fantastical](https://aeviaplan.com/compare): comparison hub.
 - [Motion Alternative for Working Students](https://aeviaplan.com/compare/motion-alternative): price and feature comparison with Motion, written for students.
 - [Reclaim Alternative](https://aeviaplan.com/compare/reclaim-alternative): comparison with Reclaim.ai for students with shifts instead of meetings.
-- [Notion Calendar Alternative](https://aeviaplan.com/compare/notion-calendar-alternative): comparison with Notion Calendar.
+- [Notion Calendar Alternative](https://aeviaplan.com/compare/notion-alternative): comparison with Notion Calendar.
 - [Fantastical Alternative](https://aeviaplan.com/compare/fantastical-alternative): comparison with Fantastical, including Android/web use.
 - [Aevia Plan in Estonian](https://aeviaplan.com/et): AI planeerija töötavatele tudengitele Eestis.
 

@@ -12,6 +12,7 @@ export const PUBLIC_ROUTES = new Set([
   "/guides",
   "/blog",
   "/pricing",
+  "/faq",
   "/capacity-checker",
   "/trial",
   "/compare",
@@ -47,3 +48,9 @@ export function safeNextPath(value: string | null | undefined, fallback = "/toda
 // the admin allowlist server-side).
 export const APP_ROUTES = ["/today","/plan","/tasks","/calendar","/thoughts","/aevia","/projects","/commitments","/inbox","/focus-world","/membership","/settings","/onboarding","/pitch","/admin"];
 export function isAppRoute(pathname: string) { return APP_ROUTES.some(r => pathname === r || pathname.startsWith(r + "/")); }
+
+// Routes rendered by AuthShell (sign-in, sign-up, password recovery). The
+// analytics consent banner renders in-flow on these instead of fixed, so
+// it can never cover the form's exit links (anti-slop fix 2, 2026-12-31).
+export const AUTH_ROUTES = ["/signin", "/signup", "/forgot-password", "/reset-password"];
+export function isAuthRoute(pathname: string) { return AUTH_ROUTES.includes(pathname); }

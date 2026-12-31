@@ -8,6 +8,8 @@ import {
   parseBillingPlanChoice,
   stripeApi,
   stripeTestConfig,
+  verifyStripePrices,
+  type StripePriceLike,
 } from "@/lib/stripe-billing";
 import {
   parseStudentDate,
@@ -107,6 +109,23 @@ export async function POST(request: Request) {
   // never block; explicit mode-mismatch rows are quarantined inside.
   const block = checkoutBlockReason(billing, choice, config.mode);
   if (block) return NextResponse.json({ error: block }, { status: 409 });
+
+  // SEC-PRICE-02: verify the configured price id for this plan against
+  // the live Stripe price (amount/currency/interval/active) before any
+  // session exists. A swapped or re-purposed price id in the dashboard
+  // fails checkout closed instead of silently charging the wrong amount.
+  const priceProblem = await verifyStripePrices(
+    config,
+    (priceId) => stripeApi<StripePriceLike>(config, `prices/${encodeURIComponent(priceId)}`),
+    [choice],
+  );
+  if (priceProblem) {
+    console.error("billing checkout: price identity verification failed", priceProblem);
+    return NextResponse.json(
+      { error: "Billing is not configured correctly. Please try again later." },
+      { status: 503 },
+    );
+  }
 
   // Never reuse a Stripe customer id from the other mode (test cus_ in live
   // = permanent "No such customer" 502). Legacy unknown-mode ids are tried

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createHmac } from "node:crypto";
 import { PAST_DUE_GRACE_DAYS, PLANS, pastDueGraceEndsAt, resolvePlanId } from "./billing.ts";
-import { billingPeriodDays, checkoutParams, parseBillingPlanChoice, proportionateRefundCents, stripeTestConfig, studentPeriodEnd, verifyStripeSignature, withdrawalEligible } from "./stripe-billing.ts";
+import { billingPeriodDays, checkoutParams, parseBillingPlanChoice, proportionateRefundCents, stripePriceIdentityProblem, stripeTestConfig, studentPeriodEnd, verifyStripePrices, verifyStripeSignature, withdrawalEligible, type StripePriceLike } from "./stripe-billing.ts";
 
 test("AI caps are monthly allowances with daily fair-use sub-caps", () => {
   assert.deepEqual(
@@ -109,6 +109,64 @@ test("stripe config requires explicit mode matching the key prefix", () => {
   assert.equal(live?.mode, "live");
   assert.equal(stripeTestConfig({ ...testEnv, BILLING_TEST_MODE: "false" }), null);
   assert.equal(stripeTestConfig({ ...testEnv, STRIPE_WEBHOOK_SECRET: "" }), null);
+});
+
+test("SEC-PRICE-02: stripe config rejects off-domain app URLs and duplicate price ids", () => {
+  // Default (unset) and the real production host are accepted.
+  assert.equal(stripeTestConfig(testEnv)?.appUrl, "https://aeviaplan.com");
+  assert.ok(stripeTestConfig({ ...testEnv, NEXT_PUBLIC_APP_URL: "https://aeviaplan.com" }));
+  assert.ok(stripeTestConfig({ ...testEnv, NEXT_PUBLIC_APP_URL: "http://localhost:3000" }));
+  // Attacker host, lookalike host, and plain-http production are not.
+  assert.equal(stripeTestConfig({ ...testEnv, NEXT_PUBLIC_APP_URL: "https://evil.example" }), null);
+  assert.equal(stripeTestConfig({ ...testEnv, NEXT_PUBLIC_APP_URL: "https://aeviaplan.com.evil.example" }), null);
+  assert.equal(stripeTestConfig({ ...testEnv, NEXT_PUBLIC_APP_URL: "http://aeviaplan.com" }), null);
+  assert.equal(stripeTestConfig({ ...testEnv, NEXT_PUBLIC_APP_URL: "https://aeviaplan.com/app" }), null);
+  // The same price id wired to two plans disables billing entirely.
+  assert.equal(stripeTestConfig({ ...testEnv, STRIPE_PRICE_STUDENT_SEMESTER: "price_plus_yearly" }), null);
+  assert.equal(stripeTestConfig({ ...testEnv, STRIPE_PRICE_PLUS_MONTHLY: "price_plus_yearly" }), null);
+});
+
+test("SEC-PRICE-02: price identity verification catches swapped/wrong Stripe prices", async () => {
+  const config = stripeTestConfig(testEnv)!;
+  const good: Record<string, StripePriceLike> = {
+    price_plus_yearly: { id: "price_plus_yearly", active: true, currency: "eur", unit_amount: 8400, type: "recurring", recurring: { interval: "year" } },
+    price_plus_monthly: { id: "price_plus_monthly", active: true, currency: "eur", unit_amount: 900, type: "recurring", recurring: { interval: "month" } },
+    price_student: { id: "price_student", active: true, currency: "eur", unit_amount: 2400, type: "one_time", recurring: null },
+  };
+  const fetchGood = async (id: string) => good[id] ?? null;
+  assert.equal(await verifyStripePrices(config, fetchGood, ["plus_yearly", "plus_monthly", "student"]), null);
+  // Swapped env ids (yearly var pointing at the student price): the
+  // fetched price is the €24 one-time price, not the €84/year one.
+  const swapped = stripeTestConfig({
+    ...testEnv,
+    STRIPE_PRICE_PLUS_YEARLY: "price_student",
+    STRIPE_PRICE_STUDENT_SEMESTER: "price_plus_yearly",
+  })!;
+  assert.match(
+    (await verifyStripePrices(swapped, fetchGood, ["plus_yearly"])) ?? "",
+    /^plus_yearly:price_amount_mismatch$/,
+  );
+  // Wrong amount, wrong currency, inactive, and lookup failure all fail.
+  assert.equal(
+    stripePriceIdentityProblem("plus_yearly", "price_plus_yearly", { ...good.price_plus_yearly, unit_amount: 2400 }),
+    "price_amount_mismatch",
+  );
+  assert.equal(
+    stripePriceIdentityProblem("student", "price_student", { ...good.price_student, currency: "usd" }),
+    "price_currency_not_eur",
+  );
+  assert.equal(
+    stripePriceIdentityProblem("student", "price_student", { ...good.price_student, active: false }),
+    "price_inactive",
+  );
+  assert.equal(
+    stripePriceIdentityProblem("plus_monthly", "price_plus_monthly", { ...good.price_plus_monthly, recurring: { interval: "year" } }),
+    "price_interval_mismatch",
+  );
+  assert.match(
+    (await verifyStripePrices(config, async () => null, ["student"])) ?? "",
+    /^student:price_lookup_failed$/,
+  );
 });
 
 test("student checkout is one-time payment, plus is subscription, no VAT tax collection", () => {

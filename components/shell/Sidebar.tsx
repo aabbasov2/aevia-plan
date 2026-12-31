@@ -230,7 +230,7 @@ function LibraryPanel({ onClose }: { onClose: () => void }) {
         id="aevia-library-panel"
         role="dialog"
         aria-label="Library"
-        className="fixed inset-x-3 bottom-[calc(6.25rem+env(safe-area-inset-bottom))] z-50 max-h-[62dvh] overflow-y-auto rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] p-4 shadow-2xl md:inset-x-auto md:bottom-5 md:left-[88px] md:max-h-[calc(100dvh-40px)] md:w-[300px]"
+        className="fixed inset-x-3 bottom-[calc(6.25rem+env(safe-area-inset-bottom))] z-50 max-h-[62dvh] overflow-y-auto [overscroll-behavior:contain] rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] p-4 shadow-2xl md:inset-x-auto md:bottom-5 md:left-[88px] md:max-h-[calc(100dvh-40px)] md:w-[300px]"
       >
         <div className="mx-auto mb-3 h-1 w-9 rounded-full bg-[var(--border-strong)] md:hidden" aria-hidden="true" />
         <SidebarSearch variant="panel" />
@@ -315,7 +315,7 @@ function AccountMenu({ rail = false, onVisibilityChange }: { rail?: boolean; onV
             role="menu"
             aria-label="Account"
             className={cn(
-              "fixed z-50 w-[260px] rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] p-4 shadow-2xl",
+              "fixed z-50 w-[260px] rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] p-4 shadow-2xl [overscroll-behavior:contain]",
               rail ? "bottom-5 left-[88px]" : "right-3 top-[60px]"
             )}
           >

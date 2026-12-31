@@ -1,4 +1,4 @@
-import type { Metadata } from "next"; import Link from "next/link"; import { MarketingShell, Cta } from "@/components/marketing/MarketingShell";
+import type { Metadata } from "next"; import Link from "next/link"; import { MarketingShell, Cta } from "@/components/marketing/MarketingShell"; import { serializeJsonLd } from "@/lib/json-ld";
 export const metadata: Metadata = { title: "Best AI Planners for Working Students: 7 Compared Honestly", description: "Seven planners compared for students with jobs: Aevia Plan, Motion, Reclaim, MyStudyLife, Sunsama, Akiflow and Thynq — prices checked December 2026, free plans, student pricing, and which ones actually plan around work shifts.", alternates: { canonical: "/best-ai-planner-for-working-students" }, openGraph: { title: "Best AI Planners for Working Students — Aevia Plan", description: "Honest comparison: prices, free plans, student pricing, shift-aware planning.", url: "https://aeviaplan.com/best-ai-planner-for-working-students", siteName: "Aevia Plan", type: "website", images: [{ url: "/opengraph-image", width: 1200, height: 630, alt: "Aevia Plan — AI planner for working students" }] }, twitter: { card: "summary_large_image", title: "Best AI Planners for Working Students", description: "7 compared honestly, prices checked December 2026.", images: ["/opengraph-image"] } };
 const CHECKED = "30 December 2026";
 const QUICK: [string, string, string, string, string][] = [
@@ -27,7 +27,7 @@ const FAQ: [string, string][] = [
 ];
 const faqLd = { "@context": "https://schema.org", "@type": "FAQPage", mainEntity: FAQ.map(([q, a]) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a } })) };
 export default function Page() {
-  return <MarketingShell><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(faqLd) }} /><section className="mx-auto max-w-6xl px-5 pb-20 pt-10 sm:px-8">
+  return <MarketingShell><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(faqLd) }} /><section className="mx-auto max-w-6xl px-5 pb-20 pt-10 sm:px-8">
     <p className="text-[14px] font-medium text-gold">Guide</p>
     <h1 className="mt-5 max-w-3xl text-[42px] font-medium leading-[1.05] text-fg sm:text-[56px]">Best AI planners for working students: 7 compared honestly</h1>
     <p className="mt-6 max-w-2xl text-[17px] leading-8 text-fg-muted">Most planner lists are written for professionals. This one is written by Aevia Plan — yes, a competitor — for the week a working student actually lives: lectures and deadlines on one side, a changing rota on the other. Every tool below gets its strengths stated fairly, including where it beats us.</p>

@@ -4,7 +4,7 @@ import { MarketingShell } from "@/components/marketing/MarketingShell";
 import { BLOG_CATEGORIES, BLOG_POSTS, type BlogPost } from "@/lib/blog-posts";
 
 export const metadata: Metadata = {
-  title: "Blog — Planning Methods for Working Students | Aevia Plan",
+  title: "Blog — Planning Methods for Working Students",
   description:
     "Planning methods for students who work — worked weeks, replan routines and the capacity maths, with the numbers shown.",
   alternates: { canonical: "/blog" },

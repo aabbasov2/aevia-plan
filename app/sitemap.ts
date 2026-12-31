@@ -26,6 +26,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     { url: `${b}/capacity-checker`, changeFrequency: "monthly", priority: 0.9 },
     { url: `${b}/trial`, changeFrequency: "monthly", priority: 0.9 },
     { url: `${b}/pricing`, changeFrequency: "monthly", priority: 0.85 },
+    { url: `${b}/faq`, changeFrequency: "monthly", priority: 0.7 },
     { url: `${b}/compare`, changeFrequency: "monthly", priority: 0.8 },
     ...["notion", "motion", "reclaim", "fantastical", "calendly", "mystudylife", "sunsama", "akiflow"].map((n) => ({
       url: `${b}/compare/${n}-alternative`,

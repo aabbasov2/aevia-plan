@@ -17,7 +17,7 @@ export default function TrialPage() {
     day: d.day,
     text: `Shift till ${formatDemoMinutes(d.shiftEndMinutes)} · lunch break ${formatDemoMinutes(d.lunchStartMinutes)} (${d.lunchMinutes}m) · ${task || "Your task"} ${formatDemoMinutes(d.taskStartMinutes)} (${d.blockMinutes}m)`,
   }));
-  return <main className="mx-auto min-h-screen max-w-4xl px-5 py-10 text-fg">
+  return <div className="force-dark bg-[var(--bg)] text-[var(--fg)]"><main className="mx-auto min-h-screen max-w-4xl px-5 py-10 text-fg">
     <AeviaWordmark size="md" />
     <h1 className="mt-10 text-[40px] font-medium leading-tight">Test how Aevia works</h1>
     <p className="mt-3 max-w-[60ch] text-fg-muted">No account. Give Aevia one real task and your shift end — it places work in real capacity, with lunch moving after your shift instead of sitting inside it.</p>
@@ -38,5 +38,5 @@ export default function TrialPage() {
       <Link href="/signin" className="btn h-12 px-5">I already have an account</Link>
     </div>
     <p className="mt-4 text-[12px] text-fg-subtle">Free includes 15 AI planning actions a month. Students: first month free, never auto-charged. Plus is paid from day one — there is no Plus trial.</p>
-  </main>;
+  </main></div>;
 }

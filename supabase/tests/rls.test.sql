@@ -1,5 +1,6 @@
 -- RLS regression suite (6A). Run with `supabase test db` against the LOCAL
--- stack only. NOT yet run: no local Supabase/Docker in the build environment.
+-- stack only. First run 2026-12-31 against a local PostgreSQL 16 + pgTAP
+-- approximation of the Supabase stack (see stranger-test run log).
 -- Assumes 6A applied (student_verifications select-own only, explicit grants).
 -- Fixture approach: insert auth.users rows directly, then set role +
 -- request.jwt.claims per actor, the standard Supabase RLS test pattern.
@@ -61,8 +62,8 @@ reset role;
 set local role authenticated;
 select set_config('request.jwt.claims',
   '{"sub":"11111111-1111-1111-1111-111111111111","role":"authenticated"}', true);
-select is((select count(*)::int from public.google_calendar_connections), 0,
-          'google tokens invisible to authenticated (or grant-denied)');
+select throws_ok($$select count(*) from public.google_calendar_connections$$, '42501', null,
+          'google tokens invisible to authenticated (grant-denied)');
 select throws_ok(
   $$insert into public.ai_usage_counters (user_id, day, count) values
     ('11111111-1111-1111-1111-111111111111', current_date, 0)$$,
@@ -89,9 +90,11 @@ select throws_ok(
 -- RPC surface ----------------------------------------------------------------
 select lives_ok($$select public.load_aevia_workspace()$$,
                 'authenticated can load own workspace');
-select throws_ok(
-  $$select public.save_aevia_workspace('{}'::jsonb, 999)$$,
-  '40001', null, 'save with stale revision raises workspace conflict');
+-- Since 202612280002 save_aevia_workspace no longer raises on conflict: it
+-- returns -(current_revision + 1) as a sentinel. Current revision here is 0
+-- (row created by the load above), so a stale save must return -1.
+select is((select public.save_aevia_workspace('{}'::jsonb, 999)), -1::bigint,
+          'save with stale revision returns negative conflict sentinel');
 reset role;
 set local role anon;
 select throws_ok($$select public.load_aevia_workspace()$$, '42501', null,

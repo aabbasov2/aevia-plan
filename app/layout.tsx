@@ -7,6 +7,7 @@ import { CloudSyncProvider } from "@/components/shell/CloudSyncProvider";
 import { ProfileProvider } from "@/components/shell/ProfileProvider";
 import { AnalyticsConsent } from "@/components/privacy/AnalyticsConsent";
 import { brandJsonLd } from "@/lib/brand-structured-data";
+import { serializeJsonLd } from "@/lib/json-ld";
 
 const inter = Inter({
   subsets: ["latin"],
@@ -42,7 +43,7 @@ export default function RootLayout({
 }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en" suppressHydrationWarning className={inter.variable}>
-      <body className="font-sans"><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
+      <body className="font-sans"><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }} />
         <a href="#main-content" className="skip-link">Skip to main content</a>
         <Providers>
           <CloudSyncProvider>

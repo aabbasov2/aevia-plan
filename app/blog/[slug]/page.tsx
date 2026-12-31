@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { MarketingShell } from "@/components/marketing/MarketingShell";
 import { RichText } from "@/components/blog/RichText";
 import { BLOG_POSTS, getBlogPost, type BlogBlock } from "@/lib/blog-posts";
+import { serializeJsonLd } from "@/lib/json-ld";
 
 const INK_LINK = "font-semibold text-[#7a5a22] underline decoration-[#d8b26a] underline-offset-2";
 
@@ -62,7 +63,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   const post = getBlogPost(slug);
   if (!post) return {};
   return {
-    title: `${post.title} — Aevia Plan`,
+    title: post.title,
     description: post.description,
     alternates: { canonical: `/blog/${slug}` },
     openGraph: {
@@ -89,7 +90,8 @@ export default async function Page({ params }: { params: Promise<{ slug: string 
     headline: post.title,
     description: post.description,
     datePublished: post.dateISO,
-    author: { "@type": "Organization", name: "Aevia Plan", url: "https://aeviaplan.com" },
+    dateModified: post.modifiedISO ?? post.dateISO,
+    author: { "@type": "Person", "@id": "https://aeviaplan.com/#founder", name: "Aziz Abbasov" },
     publisher: { "@type": "Organization", name: "Aevia Plan", url: "https://aeviaplan.com" },
     mainEntityOfPage: `https://aeviaplan.com/blog/${post.slug}`,
   };
@@ -100,8 +102,8 @@ export default async function Page({ params }: { params: Promise<{ slug: string 
   };
   return (
     <MarketingShell>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(articleLd) }} />
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(faqLd) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(articleLd) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(faqLd) }} />
       <section className="mx-auto max-w-6xl px-5 pb-20 sm:px-8">
         <p className="pt-7 text-[13px] text-fg-muted">
           <Link href="/blog" className="text-fg-muted underline-offset-2 hover:underline">

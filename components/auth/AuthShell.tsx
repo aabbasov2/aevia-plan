@@ -285,7 +285,7 @@ export function AuthShell({
         <ArcMark watermark />
         <div className="auth-panel-shade" />
         <p className="auth-tagline">
-          You know the <em>what.</em>
+          You know the what.
           <br />
           Aevia finds the when.
           {intent?.trim() ? (

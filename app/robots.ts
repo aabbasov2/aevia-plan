@@ -13,6 +13,7 @@ const ALLOW = [
   "/blog",
   "/blog/",
   "/pricing",
+  "/faq",
   "/capacity-checker",
   "/compare",
   "/compare/",

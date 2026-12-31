@@ -144,7 +144,7 @@ export default function TodayPage() {
             <div className="text-[54px] font-semibold leading-none tracking-[-0.02em] tabular-nums text-white [text-shadow:0_2px_24px_rgba(0,0,0,.45)] sm:text-[72px]">
               <time aria-label={now ? `Local time ${format(now, "HH:mm")}` : "Local time"}>{now ? format(now, "HH:mm") : "--:--"}</time>
             </div>
-            <p className="mt-1.5 text-[14px] text-[#d8d2c2]">{now ? `${format(now, "EEEE, d MMMM")}, ${place}` : ""}</p>
+            <p className="mt-1.5 text-[14px] text-[#d8d2c2]">{now ? `${new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" }).format(now)}, ${place}` : ""}</p>
           </div>
           <div className="hidden shrink-0 text-right text-[#f2efe8] sm:block">
             {todayData?.current ? <>

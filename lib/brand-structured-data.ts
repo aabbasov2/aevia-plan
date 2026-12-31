@@ -39,7 +39,7 @@ export function brandJsonLd() {
           { "@type": "ContactPoint", contactType: "privacy", email: "privacy@aeviaplan.com", availableLanguage: ["en"] },
         ],
         address: { "@type": "PostalAddress", addressLocality: "Tallinn", addressCountry: "EE" },
-        founder: { "@type": "Person", name: "Aziz Abbasov" },
+        founder: { "@type": "Person", "@id": "https://aeviaplan.com/#founder", name: "Aziz Abbasov" },
         ...sameAs,
       },
       {

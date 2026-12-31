@@ -1,4 +1,5 @@
 import type { Metadata } from "next"; import Link from "next/link"; import { notFound } from "next/navigation"; import { MarketingShell, Cta } from "@/components/marketing/MarketingShell";
+import { serializeJsonLd } from "@/lib/json-ld";
 
 // Competitor facts checked on each vendor's own pricing page in December 2026
 // (attack plan 2026-12-29 vendor checks; Calendly/Sunsama corroborated
@@ -134,7 +135,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
 export default async function Page({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params; const d = DATA[slug]; if (!d) notFound();
   const faqLd = { "@context": "https://schema.org", "@type": "FAQPage", mainEntity: d.faq.map(([q, a]) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a } })) };
-  return <MarketingShell><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(faqLd) }} /><section className="mx-auto max-w-6xl px-5 pb-20 pt-10 sm:px-8"><p className="text-[14px] font-medium text-gold">Compare</p>
+  return <MarketingShell><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(faqLd) }} /><section className="mx-auto max-w-6xl px-5 pb-20 pt-10 sm:px-8"><p className="text-[14px] font-medium text-gold">Compare</p>
     <h1 className="mt-5 max-w-3xl text-[42px] font-medium leading-[1.05] text-fg sm:text-[56px]">Aevia Plan vs {d.name} for working students</h1>
     <p className="mt-6 max-w-2xl text-[17px] leading-8 text-fg-muted">{d.strength} {d.gap}</p>
     <div className="card-raised mt-10 p-6"><h2 className="text-[20px] font-medium text-fg">At a glance</h2><p className="mt-3 max-w-2xl text-[14px] leading-6 text-fg-muted">{d.priceFact} Aevia Plan: {AEVIA_PRICE}. Prices checked {CHECKED} on each vendor&apos;s own pricing page.</p></div>

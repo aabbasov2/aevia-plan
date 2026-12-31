@@ -134,7 +134,7 @@ export function DndProvider({ children }: { children: ReactNode }) {
       {children}
       {conflictProposal && (
         <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[var(--overlay)] p-4" onClick={() => setConflictProposal(null)}>
-          <div role="dialog" aria-modal="true" aria-label="Resolve scheduling conflict" className="card-raised w-full max-w-lg p-5 sm:p-6" onClick={(event) => event.stopPropagation()}>
+          <div role="dialog" aria-modal="true" aria-label="Resolve scheduling conflict" className="card-raised w-full max-w-lg p-5 [overscroll-behavior:contain] sm:p-6" onClick={(event) => event.stopPropagation()}>
             <ConflictReplanPanel
               proposal={conflictProposal}
               onDismiss={() => setConflictProposal(null)}

@@ -1,4 +1,5 @@
 import type { Metadata } from "next"; import Link from "next/link"; import { notFound } from "next/navigation"; import { MarketingShell, Cta } from "@/components/marketing/MarketingShell";
+import { serializeJsonLd } from "@/lib/json-ld";
 
 type Section = { h: string; body: string[] };
 type Guide = { title: string; description: string; intro: string; table?: { head: string[]; rows: string[][] }; sections: Section[]; faq: [string, string][]; links: [string, string][] };
@@ -62,7 +63,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
 export default async function Page({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params; const g = GUIDES[slug]; if (!g) notFound();
   const faqLd = { "@context": "https://schema.org", "@type": "FAQPage", mainEntity: g.faq.map(([q, a]) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a } })) };
-  return <MarketingShell><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(faqLd) }} /><section className="mx-auto max-w-6xl px-5 pb-20 pt-10 sm:px-8">
+  return <MarketingShell><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(faqLd) }} /><section className="mx-auto max-w-6xl px-5 pb-20 pt-10 sm:px-8">
     <p className="text-[14px] font-medium text-gold">Guide</p>
     <h1 className="mt-5 max-w-3xl text-[40px] font-medium leading-[1.08] text-fg sm:text-[52px]">{g.title}</h1>
     <p className="mt-6 max-w-2xl text-[17px] leading-8 text-fg-muted">{g.intro}</p>

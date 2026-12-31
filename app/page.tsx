@@ -23,7 +23,7 @@ const schedule = [
 
 export default function HomePage() {
   return (
-    <main id="main-content" tabIndex={-1} className="min-h-screen overflow-hidden">
+    <main id="main-content" tabIndex={-1} className="force-dark min-h-screen overflow-hidden bg-[var(--bg)] text-[var(--fg)]">
       <header className="relative mx-auto flex max-w-6xl items-center justify-between px-5 py-6 sm:px-8">
         <AeviaWordmark size="md" />
         <nav aria-label="Primary" className="flex items-center gap-2">
@@ -34,9 +34,8 @@ export default function HomePage() {
 
       <section className="relative mx-auto grid max-w-6xl items-center gap-12 px-5 pb-16 pt-10 sm:px-8 lg:grid-cols-[1.05fr_0.95fr] lg:pb-24 lg:pt-16">
         <div>
-          <p className="text-[14px] font-medium text-gold">Planning for working students</p>
-          <h1 className="mt-6 max-w-2xl text-[44px] font-medium leading-[1.04] tracking-[-0.02em] text-fg sm:text-[64px]">
-            You know the <em className="font-normal text-gold">what.</em><br />Aevia finds the when.
+          <h1 className="max-w-2xl text-[44px] font-medium leading-[1.04] tracking-[-0.02em] text-fg sm:text-[64px]">
+            You know the what.<br />Aevia finds the when.
           </h1>
           <p className="mt-6 max-w-xl text-[17px] leading-8 text-fg-muted">
             Work shifts, classes, deadlines, life. Aevia Plan, an AI planner and calendar for working students in Estonia and Europe, turns everything you need to do into a realistic plan — and keeps it useful when the day changes.
@@ -73,7 +72,12 @@ export default function HomePage() {
 
       <section className="relative mx-auto max-w-6xl px-5 pb-20 sm:px-8" aria-label="How Aevia works">
         <div className="grid gap-10 border-t border-[var(--border)] pt-10 lg:grid-cols-[0.8fr_1.2fr]">
-          <h2 className="max-w-sm text-[28px] font-medium leading-tight text-fg">A plan built around the hours you actually have.</h2>
+          <div>
+            <h2 className="max-w-sm text-[28px] font-medium leading-tight text-fg">A plan built around the hours you actually have.</h2>
+            <p className="mt-5 max-w-sm text-[14px] leading-6 text-fg-muted">
+              Comparing tools first? Read our dated, honest rundown of the <Link href="/best-ai-planner-for-working-students" className="text-gold underline">best AI planners for working students</Link>.
+            </p>
+          </div>
           <div className="divide-y divide-[var(--border)]">
             {steps.map(({ title, body }) => (
               <article key={title} className="grid gap-2 py-6 first:pt-0 sm:grid-cols-[0.9fr_1.1fr] sm:gap-8">
@@ -89,7 +93,7 @@ export default function HomePage() {
         <div className="mx-auto flex max-w-6xl flex-col gap-4 px-5 py-7 text-[12px] text-fg-subtle sm:flex-row sm:items-center sm:justify-between sm:px-8">
           <span>© {new Date().getFullYear()} Aevia. Everything gets done. It&apos;s a matter of when.</span>
           <nav aria-label="Legal" className="flex gap-5">
-            <Link href="/for-working-students" className="hover:text-fg">Working students</Link><Link href="/capacity-checker" className="hover:text-fg">Capacity checker</Link><Link href="/pricing" className="hover:text-fg">Pricing</Link><Link href="/compare" className="hover:text-fg">Compare</Link><Link href="/et" className="hover:text-fg">Eesti</Link><Link href="/privacy" className="hover:text-fg">Privacy</Link>
+            <Link href="/for-working-students" className="hover:text-fg">Working students</Link><Link href="/capacity-checker" className="hover:text-fg">Capacity checker</Link><Link href="/pricing" className="hover:text-fg">Pricing</Link><Link href="/compare" className="hover:text-fg">Compare</Link><Link href="/blog" className="hover:text-fg">Blog</Link><Link href="/guides" className="hover:text-fg">Guides</Link><Link href="/faq" className="hover:text-fg">FAQ</Link><Link href="/et" className="hover:text-fg">Eesti</Link><Link href="/privacy" className="hover:text-fg">Privacy</Link>
             <Link href="/terms" className="hover:text-fg">Terms</Link>
             <Link href="/accessibility" className="hover:text-fg">Accessibility</Link>
             <Link href="/signin" className="hover:text-fg">Sign in</Link>

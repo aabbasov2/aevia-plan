@@ -1,9 +1,16 @@
 import { NextResponse } from "next/server";
-import { createGoogleAdminClient, decryptGoogleToken, getAeviaUser, getGoogleConnection } from "@/lib/google-calendar-server";
+import { requireApiUser } from "@/lib/api-guard";
+import { createGoogleAdminClient, decryptGoogleToken, getGoogleConnection } from "@/lib/google-calendar-server";
 
-export async function POST() {
-  const user = await getAeviaUser();
-  if (!user) return NextResponse.json({ error: "Sign in to manage Google Calendar." }, { status: 401 });
+export async function POST(request: Request) {
+  // Shared guard (SEC-AUTHZ-01): auth + fail-closed Origin check + rate
+  // bucket. Disconnect deletes the stored token row and every synced
+  // event copy, so an in-handler-only auth check left it CSRF-able via
+  // the session cookie. The guard needs only Supabase auth (no Google
+  // config), so the fail-safe property below is preserved.
+  const guard = await requireApiUser(request, "google-calendar-disconnect");
+  if (guard.response) return guard.response;
+  const user = { id: guard.userId };
   // No googleCalendarIsConfigured() gate: disconnect must stay possible
   // exactly when server config/key is broken, so the stored token row and
   // synced copies can always be removed locally. Revocation is best-effort.

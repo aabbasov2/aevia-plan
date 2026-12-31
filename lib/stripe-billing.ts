@@ -42,8 +42,37 @@ export function stripeConfig(
   // Monthly is additive: a missing/invalid monthly price disables only the
   // monthly option, never the already-wired yearly/student checkout.
   const pricePlusMonthly = pricePlusMonthlyRaw.startsWith("price_") ? pricePlusMonthlyRaw : null;
-  const appUrl = (env.NEXT_PUBLIC_APP_URL ?? "https://aeviaplan.com").replace(/\/$/, "");
+  // SEC-PRICE-02: the same price id wired to two plans is a dashboard
+  // typo that would silently charge one plan at another's price.
+  const configuredIds = [pricePlusYearly, priceStudentSemester, ...(pricePlusMonthly ? [pricePlusMonthly] : [])];
+  if (new Set(configuredIds).size !== configuredIds.length) return null;
+  const appUrl = validAppUrl(env.NEXT_PUBLIC_APP_URL ?? "https://aeviaplan.com");
+  if (!appUrl) return null;
   return { mode, secretKey, webhookSecret, pricePlusYearly, pricePlusMonthly, priceStudentSemester, appUrl };
+}
+
+/**
+ * SEC-PRICE-02: NEXT_PUBLIC_APP_URL feeds Checkout success/cancel and
+ * portal return URLs. Anything other than the production host (or
+ * localhost for local dev) — a typo'd domain, a lookalike, an attacker
+ * host like evil.example — disables billing entirely (fail closed)
+ * instead of redirecting paying customers off-domain. Adding a new
+ * legitimate host (e.g. a preview domain) is a deliberate code change
+ * here, never an env-only change.
+ */
+function validAppUrl(raw: string): string | null {
+  const trimmed = raw.replace(/\/$/, "");
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (url.search || url.hash || url.pathname !== "/") return null;
+  const isProdHost = url.protocol === "https:" && url.hostname === "aeviaplan.com";
+  const isLocal = (url.hostname === "localhost" || url.hostname === "127.0.0.1")
+    && (url.protocol === "http:" || url.protocol === "https:");
+  return isProdHost || isLocal ? trimmed : null;
 }
 
 /**
@@ -812,4 +841,79 @@ export function invoicePaidFields(object: LooseObject): {
     periodStartIso: toIso(period?.start),
     periodEndIso: toIso(period?.end),
   };
+}
+
+// ---------------------------------------------------------------------------
+// SEC-PRICE-02: price-identity verification. stripeConfig can only check
+// env shape offline; it cannot know that STRIPE_PRICE_PLUS_YEARLY really
+// points at the €84/year recurring price — a swapped pair of ids in the
+// dashboard would silently charge Plus buyers the Student €24 (or vice
+// versa). These helpers compare the LIVE Stripe price object against the
+// expected identity (list amount, EUR, active, recurring interval /
+// one-time). The checkout route runs the verifier for the chosen plan
+// before creating a session and fails closed on any mismatch; release
+// checks can run it for every plan.
+// ---------------------------------------------------------------------------
+
+export type StripePriceLike = {
+  id?: unknown;
+  active?: unknown;
+  currency?: unknown;
+  unit_amount?: unknown;
+  type?: unknown;
+  recurring?: { interval?: unknown } | null;
+};
+
+const PRICE_INTERVAL: Record<BillingPlanChoice, "year" | "month" | null> = {
+  plus_yearly: "year",
+  plus_monthly: "month",
+  student: null, // one-time payment, never a subscription price
+};
+
+/** Null when the fetched price IS the expected price for the choice. */
+export function stripePriceIdentityProblem(
+  choice: BillingPlanChoice,
+  expectedId: string,
+  price: StripePriceLike | null,
+): string | null {
+  if (!price) return "price_lookup_failed";
+  if (price.id !== expectedId) return "price_id_mismatch";
+  if (price.active !== true) return "price_inactive";
+  if (price.currency !== "eur") return "price_currency_not_eur";
+  if (price.unit_amount !== LIST_PRICE_CENTS[choice]) return "price_amount_mismatch";
+  const interval = PRICE_INTERVAL[choice];
+  if (interval === null) {
+    if (price.type !== "one_time" || price.recurring) return "price_not_one_time";
+  } else if (price.type !== "recurring" || price.recurring?.interval !== interval) {
+    return "price_interval_mismatch";
+  }
+  return null;
+}
+
+/**
+ * Verify each chosen plan's configured price id against Stripe. Returns
+ * a "choice:problem" string for the first mismatch, null when every
+ * price checks out. A lookup failure is a problem (fail closed), never
+ * a pass.
+ */
+export async function verifyStripePrices(
+  config: StripeBillingConfig,
+  fetchPrice: (priceId: string) => Promise<StripePriceLike | null>,
+  choices: BillingPlanChoice[],
+): Promise<string | null> {
+  for (const choice of choices) {
+    const id = choice === "plus_yearly" ? config.pricePlusYearly
+      : choice === "plus_monthly" ? config.pricePlusMonthly
+      : config.priceStudentSemester;
+    if (!id) return `${choice}:price_not_configured`;
+    let price: StripePriceLike | null = null;
+    try {
+      price = await fetchPrice(id);
+    } catch {
+      price = null;
+    }
+    const problem = stripePriceIdentityProblem(choice, id, price);
+    if (problem) return `${choice}:${problem}`;
+  }
+  return null;
 }

@@ -201,7 +201,7 @@ export function FocusExperienceOverlay() {
       ref={rootRef}
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-[100] overflow-x-hidden overflow-y-auto text-fg"
+      className="fixed inset-0 z-[100] overflow-x-hidden overflow-y-auto [overscroll-behavior:contain] text-fg"
       style={{ backgroundColor: "#0b0b0d", backgroundImage: "radial-gradient(ellipse at 50% 43%, rgba(140, 91, 39, 0.08), transparent 56%)" }}
       aria-label="Focus mode"
     >
@@ -228,7 +228,7 @@ export function FocusExperienceOverlay() {
             <div className="pt-1"><button ref={exitRef} type="button" onClick={() => setOpen(false)} className="inline-flex min-h-11 items-center gap-2 rounded-full px-3 text-[11px] text-white/50 transition hover:bg-white/[0.045] hover:text-white/85"><Minimize2 size={13}/> Exit focus</button></div>
             <div className="text-right">
               <p className="font-sans text-[27px] font-light leading-none tabular-nums tracking-[-0.035em] text-[#eee2d2] sm:text-[35px]">{format(now, "HH:mm")}</p>
-              <p className="mt-1.5 text-[11px] text-white/55 sm:text-[13px]">{format(now, "EEE, d MMM")}</p>
+              <p className="mt-1.5 text-[11px] text-white/55 sm:text-[13px]">{new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short" }).format(now)}</p>
             </div>
           </div>
           <div className="col-span-2 flex min-h-[58px] w-full max-w-[330px] items-center gap-3 justify-self-end rounded-2xl border border-white/[0.11] bg-black/20 px-3.5 py-2.5 text-left backdrop-blur-sm sm:col-span-1 sm:col-start-2 sm:px-4">

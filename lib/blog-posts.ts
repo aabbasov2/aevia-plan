@@ -21,6 +21,10 @@ export type BlogPost = {
   category: "Study around work" | "Replanning" | "Capacity";
   date: string;
   dateISO: string;
+  /** ISO date of the last material edit; Article schema dateModified falls
+   *  back to dateISO when unset. Set this whenever a post is edited after
+   *  publication — dates stay honest, never backdated. */
+  modifiedISO?: string;
   readMinutes: number;
   lede: string;
   glance: string[];

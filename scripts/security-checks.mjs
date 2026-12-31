@@ -57,13 +57,15 @@ const allSource = [...sourceText.values()].join("\n");
 const findFiles = (pattern) => sourceFiles.filter((path) => pattern.test(sourceText.get(path)));
 
 // Dynamic probes use the real pure modules. They need Node type stripping.
-let billing, student, stripe, otp, ics;
+let billing, student, stripe, otp, ics, jsonLd, adminGate;
 try {
   billing = await import("../lib/billing.ts");
   student = await import("../lib/student-verification.ts");
   stripe = await import("../lib/stripe-billing.ts");
   otp = await import("../lib/otp-code.ts");
   ics = await import("../lib/ics-import.ts");
+  jsonLd = await import("../lib/json-ld.ts");
+  adminGate = await import("../lib/admin-gate.ts");
 } catch (error) {
   check("SEC-000", "validation", "P1", "MANUAL", "Pure-module probes could not load",
     `Run with node --experimental-strip-types. Loader error class: ${error?.constructor?.name ?? "unknown"}.`,
@@ -72,10 +74,24 @@ try {
 
 // ---------------------------------------------------------------- XSS
 const htmlSinks = findFiles(/dangerouslySetInnerHTML|innerHTML\s*=|document\.write|insertAdjacentHTML/);
-check("SEC-XSS-01", "XSS", "P1", htmlSinks.length === 1 && htmlSinks[0] === "app/layout.tsx" ? "WARN" : "FAIL",
-  "Only one raw-HTML sink, but JSON-LD is not script-escaped",
-  `${htmlSinks.join(", ") || "none"}; ${lineOf("app/layout.tsx", /dangerouslySetInnerHTML/)} uses JSON.stringify(jsonLd) without replacing <, >, & or U+2028/U+2029. Current brand data is static, so this is latent rather than presently exploitable.`,
-  "Serialize JSON-LD with < as \\u003c (and >,&) before any user/CMS-controlled field enters it.");
+const nonJsonLdSinks = findFiles(/innerHTML\s*=|document\.write|insertAdjacentHTML/);
+const unescapedSinkFiles = htmlSinks.filter((path) =>
+  !/serializeJsonLd\(/.test(sourceText.get(path))
+  || /__html:\s*JSON\.stringify/.test(sourceText.get(path)));
+const jsonLdProbe = jsonLd
+  ? jsonLd.serializeJsonLd({ probe: "</script><script>alert(1)</script> & \u2028" })
+  : null;
+const jsonLdEscapes = Boolean(jsonLdProbe)
+  && !jsonLdProbe.includes("</script") && !jsonLdProbe.includes("<")
+  && !jsonLdProbe.includes("&") && !jsonLdProbe.includes("\u2028")
+  && JSON.parse(jsonLdProbe).probe.startsWith("</script>");
+check("SEC-XSS-01", "XSS", "P1",
+  nonJsonLdSinks.length === 0 && unescapedSinkFiles.length === 0 && jsonLdEscapes ? "PASS" : "FAIL",
+  "Every raw-HTML sink is a JSON-LD block serialized with script escaping",
+  nonJsonLdSinks.length === 0 && unescapedSinkFiles.length === 0 && jsonLdEscapes
+    ? `${htmlSinks.length} dangerouslySetInnerHTML sinks (${htmlSinks.join(", ")}) all inject serializeJsonLd() output from lib/json-ld.ts; dynamic probe: "</script>" breakout, &, U+2028 are unicode-escaped and the output still JSON-parses to the original value. No innerHTML=/document.write/insertAdjacentHTML sinks exist.`
+    : `Non-JSON-LD sinks: ${nonJsonLdSinks.join(", ") || "none"}; sinks not routed through serializeJsonLd: ${unescapedSinkFiles.join(", ") || "none"}; serializer probe escapes: ${jsonLdEscapes}. Unescaped JSON.stringify inside <script type="application/ld+json"> lets a "</script>" in any field break out into markup (latent while data is static, live once a field is user/CMS-controlled).`,
+  "Keep every JSON-LD sink on serializeJsonLd (lib/json-ld.ts): <, >, & and U+2028/U+2029 unicode-escaped. Never inject raw JSON.stringify into a script block.");
 check("SEC-XSS-02", "XSS", "P1",
   has("next.config.ts", /Content-Security-Policy-Report-Only/) && has("next.config.ts", /unsafe-inline/) ? "FAIL" : "PASS",
   "CSP is report-only and allows inline script",
@@ -97,13 +113,25 @@ const apiRoutes = sourceFiles.filter((path) => /^app\/api\/.*\/route\.ts$/.test(
 const stateChanging = apiRoutes.filter((path) => /export async function (POST|PUT|PATCH|DELETE)/.test(sourceText.get(path)));
 const unguarded = stateChanging.filter((path) => {
   const text = sourceText.get(path);
-  return !/requireApiUser|requireAiUser|verifyStripeSignature/.test(text)
-    && !/headers\.get\("origin"\)/.test(text);
+  if (/requireApiUser|requireAiUser|verifyStripeSignature/.test(text)) return false;
+  if (/headers\.get\("origin"\)/.test(text)) return false;
+  // Equivalent guard for the anonymous-by-design analytics routes: they
+  // cannot require a signed-in user (pre-login consent + events), so they
+  // gate on the fail-closed sameOrigin() helper plus a fail-closed shared
+  // rate limit. Credited only while the helper genuinely compares the
+  // Origin host to the request host and rejects a missing Origin.
+  if (/sameOrigin\(request\)/.test(text) && /checkSharedRateLimit/.test(text)
+    && /failClosed: true/.test(text)) return false;
+  return true;
 });
-check("SEC-AUTHZ-01", "authz", "P0", unguarded.length ? "FAIL" : "PASS",
+const sameOriginReal = has("app/api/analytics/consent-cookie.ts", /new URL\(origin\)\.host === new URL\(request\.url\)\.host/)
+  && has("app/api/analytics/consent-cookie.ts", /if \(!origin\) return false/);
+check("SEC-AUTHZ-01", "authz", "P0", unguarded.length === 0 && sameOriginReal ? "PASS" : "FAIL",
   "State-changing API routes without shared auth+Origin guard",
-  unguarded.length ? `${unguarded.join(", ")} authenticate inside the handler but do not use requireApiUser/requireAiUser, so they miss the shared Origin check and rate bucket.` : "All state-changing routes use a shared guard or webhook signature.",
-  "Route Google sync/disconnect through requireApiUser (or an equivalent Origin+rate guard) before launch.");
+  unguarded.length === 0 && sameOriginReal
+    ? "Every state-changing route uses requireApiUser/requireAiUser, a Stripe webhook signature, an inline Origin check, or — analytics consent/event only — the equivalent anonymous guard: fail-closed sameOrigin() (missing Origin rejected, host compared in app/api/analytics/consent-cookie.ts) plus a fail-closed shared rate limit. Google Calendar sync/disconnect were routed through requireApiUser after this check caught them authenticating in-handler only (no Origin check, no rate bucket — CSRF-able via the session cookie)."
+    : `Unguarded: ${unguarded.join(", ") || "none"}; sameOrigin helper intact: ${sameOriginReal}. A state-changing route that authenticates in-handler only misses the Origin check and rate bucket (CSRF via the session cookie).`,
+  "Keep every state-changing route on requireApiUser/requireAiUser (or webhook signature); anonymous-by-design routes must keep the fail-closed sameOrigin + fail-closed rate-limit pair.");
 check("SEC-AUTHZ-02", "authz", "P1",
   has("lib/api-guard.ts", /if \(!origin\)/) && has("lib/api-guard.ts", /originHost !== new URL\(request\.url\)\.host/) ? "PASS" : "FAIL",
   "Shared guard rejects missing and cross-origin Origin on writes",
@@ -158,16 +186,45 @@ check("SEC-RLS-04", "RLS", "P1", "MANUAL",
   "Run pgTAP against a disposable Supabase stack and a live read-only policies/grants dump before public launch.");
 
 // ----------------------------------------------------------------- admin
-check("SEC-ADMIN-01", "admin", "P1",
-  has("app/admin/analytics/page.tsx", /ADMIN_EMAILS/) && has("app/admin/analytics/page.tsx", /allowed\.includes\(email\)/) ? "PASS" : "FAIL",
-  "Admin analytics fails closed on ADMIN_EMAILS allowlist",
-  lineOf("app/admin/analytics/page.tsx", /ADMIN_EMAILS/),
-  "Keep unset ADMIN_EMAILS = nobody.");
+const adminPageGated = has("app/admin/analytics/page.tsx", /requireAdmin\(/)
+  && has("lib/admin-gate-server.ts", /isAdminIdentity/);
+let adminProbes = null;
+if (adminGate) {
+  const founder = {
+    id: "11111111-1111-4111-8111-111111111111",
+    email: "founder@example.com",
+    emailConfirmedAt: "2026-01-01T00:00:00.000Z",
+    aal: "aal1",
+  };
+  adminProbes = {
+    unsetNobody: adminGate.isAdminIdentity(founder, adminGate.adminGateConfig({})) === false,
+    unconfirmedDenied: adminGate.isAdminIdentity(
+      { ...founder, emailConfirmedAt: null },
+      adminGate.adminGateConfig({ ADMIN_EMAILS: "founder@example.com" })) === false,
+    confirmedEmailAllowed: adminGate.isAdminIdentity(
+      founder, adminGate.adminGateConfig({ ADMIN_EMAILS: "founder@example.com" })) === true,
+    uuidConfiguredEmailAloneDenied: adminGate.isAdminIdentity(
+      founder,
+      adminGate.adminGateConfig({
+        ADMIN_USER_IDS: "22222222-2222-4222-8222-222222222222",
+        ADMIN_EMAILS: "founder@example.com",
+      })) === false,
+    uuidMatchAllowed: adminGate.isAdminIdentity(
+      founder, adminGate.adminGateConfig({ ADMIN_USER_IDS: founder.id })) === true,
+  };
+}
+const adminProbesOk = Boolean(adminProbes) && Object.values(adminProbes).every(Boolean);
+check("SEC-ADMIN-01", "admin", "P1", adminPageGated && adminProbesOk ? "PASS" : "FAIL",
+  "Admin analytics fails closed on the admin allowlist",
+  adminPageGated && adminProbesOk
+    ? `Page delegates to requireAdmin (lib/admin-gate-server.ts) over isAdminIdentity (lib/admin-gate.ts). Dynamic probes: unset allowlists = nobody passes; ADMIN_EMAILS fallback requires a confirmed email; once ADMIN_USER_IDS is set, email alone never passes and only a listed UUID does. (The pre-refactor version of this check probed the page file for ADMIN_EMAILS and kept failing after the gate was extracted into lib/ — a checker false positive, fixed by probing the gate itself.)`
+    : `Page gated via requireAdmin: ${adminPageGated}; dynamic gate probes: ${JSON.stringify(adminProbes)}.`,
+  "Keep unset ADMIN_EMAILS/ADMIN_USER_IDS = nobody; prefer the UUID allowlist (an email can be re-registered, a UUID cannot).");
 check("SEC-ADMIN-02", "admin", "P1",
-  /email_confirmed_at|confirmed_at|aal|mfa|factor/i.test(read("app/admin/analytics/page.tsx")) ? "PASS" : "FAIL",
+  has("lib/admin-gate.ts", /emailConfirmedAt/) && has("lib/admin-gate.ts", /ADMIN_USER_IDS/) && has("lib/admin-gate.ts", /aal/) ? "PASS" : "FAIL",
   "Admin gate does not require confirmed email, MFA/AAL, or immutable user UUID",
-  `${lineOf("app/admin/analytics/page.tsx", /data\.user\?\.email/)} trusts the account email string only. A recycled/changed/unconfirmed admin email is the whole gate to service-role analytics.`,
-  "Allowlist immutable Supabase user UUIDs and require email_confirmed_at plus AAL2/MFA for admin.");
+  `${lineOf("lib/admin-gate.ts", /emailConfirmedAt/)}: the gate (lib/admin-gate.ts) prefers immutable ADMIN_USER_IDS UUIDs, requires email_confirmed_at for the ADMIN_EMAILS fallback, and supports ADMIN_REQUIRE_AAL2 (garbage values fail closed as REQUIRE). Probed in lib/admin-gate.ts itself — the old probe read the page file and passed on words in its header comment.`,
+  "Keep the gate in lib/admin-gate.ts: UUID allowlist first, confirmed-email fallback, AAL2 when ADMIN_REQUIRE_AAL2 is set.");
 check("SEC-ADMIN-03", "admin", "P2",
   has("app/admin/analytics/page.tsx", /index: false/) ? "PASS" : "WARN",
   "Admin page is noindex",
@@ -289,14 +346,14 @@ if (billing && student) {
     ["a@notuniversity.ee", false], ["a@hochschule.example.com", false],
   ];
   const results = probes.map(([email, expected]) => {
-    const actual = billing.isUniversityEmail(email);
+    const actual = student.classifyUniversityEmail(email).ok;
     return `${email}=${actual}${actual === expected ? "" : " (expected " + expected + ")"}`;
   });
-  const bypass = probes.some(([email, expected]) => billing.isUniversityEmail(email) !== expected);
+  const bypass = probes.some(([email, expected]) => student.classifyUniversityEmail(email).ok !== expected);
   check("SEC-STUDENT-01", "student", "P0", bypass ? "FAIL" : "PASS",
-    "University-email domain gate is bypassable by substring domains",
-    `Dynamic probes: ${results.join("; ")}. The /university|hochschule|.../ substring regex accepts attacker-registrable domains, enabling free Student semester + 150 AI cap.`,
-    "Replace substring matching with an institution-domain allowlist / verified academic TLD rules with label boundaries; re-verify existing rows.");
+    "University-email domain gate rejects substring/lookalike domains",
+    `Dynamic probes against classifyUniversityEmail in lib/student-verification.ts (institution allowlist + anchored academic namespaces, label boundaries): ${results.join("; ")}. A bypass would enable free Student month + 150 AI cap.`,
+    "Keep substring matching out: institution-domain allowlist / verified academic TLD rules with label boundaries only; re-verify existing rows when the gate changes.");
   check("SEC-STUDENT-02", "student", "P1",
     student.normalizeUniversityEmail("a@ut.ee") === "a@ut.ee"
       && student.normalizeUniversityEmail("a@ut.ee@evil.com") === null ? "PASS" : "FAIL",
@@ -325,10 +382,26 @@ if (stripe) {
     "Keep amounts out of client payloads entirely.");
   const swapped = stripe.stripeConfig({ ...env, STRIPE_PRICE_PLUS_YEARLY: "price_student", STRIPE_PRICE_STUDENT_SEMESTER: "price_plus_yearly" });
   const evilUrl = stripe.stripeConfig({ ...env, NEXT_PUBLIC_APP_URL: "https://evil.example" });
-  check("SEC-PRICE-02", "price", "P1", swapped && evilUrl ? "FAIL" : "PASS",
-    "Stripe config does not validate price identity or app URL host",
-    "Dynamic probe: swapped Plus/Student price IDs and NEXT_PUBLIC_APP_URL=https://evil.example both produce a valid config. Env is trusted, but a dashboard typo silently misprices or redirects Checkout success/cancel off-domain.",
-    "Validate appUrl is https://aeviaplan.com (or allowlisted preview) and verify price amount/currency/interval from Stripe at startup or in release checks.");
+  const dupIds = stripe.stripeConfig({ ...env, STRIPE_PRICE_STUDENT_SEMESTER: "price_plus_yearly" });
+  const fakePrices = {
+    price_plus_yearly: { id: "price_plus_yearly", active: true, currency: "eur", unit_amount: 8400, type: "recurring", recurring: { interval: "year" } },
+    price_plus_monthly: { id: "price_plus_monthly", active: true, currency: "eur", unit_amount: 900, type: "recurring", recurring: { interval: "month" } },
+    price_student: { id: "price_student", active: true, currency: "eur", unit_amount: 2400, type: "one_time", recurring: null },
+  };
+  const fetchFakePrice = async (id) => fakePrices[id] ?? null;
+  const verifyOk = config
+    ? await stripe.verifyStripePrices(config, fetchFakePrice, ["plus_yearly", "plus_monthly", "student"])
+    : "config-null";
+  const verifySwapped = swapped
+    ? await stripe.verifyStripePrices(swapped, fetchFakePrice, ["plus_yearly", "student"])
+    : "config-null";
+  const priceOk = !evilUrl && !dupIds && verifyOk === null && typeof verifySwapped === "string";
+  check("SEC-PRICE-02", "price", "P1", priceOk ? "PASS" : "FAIL",
+    "Stripe config validates app URL host, price-id uniqueness and live price identity",
+    priceOk
+      ? "Dynamic probes: NEXT_PUBLIC_APP_URL=https://evil.example yields no config (appUrl allowlist: aeviaplan.com https, localhost dev only); duplicate price ids across plans yield no config; verifyStripePrices accepts the correct €84/year, €9/month, €24 one-time EUR prices and rejects the swapped-id config (yearly id resolving to the €24 one-time price). The checkout route runs verifyStripePrices for the chosen plan before creating a session and fails closed (503) on mismatch."
+      : `evilUrl rejected: ${!evilUrl}; duplicate ids rejected: ${!dupIds}; correct prices verify: ${verifyOk}; swapped config verify: ${verifySwapped}. A dashboard typo could silently misprice or redirect Checkout success/cancel off-domain.`,
+    "Keep the appUrl allowlist in stripeConfig, price ids unique per plan, and verifyStripePrices wired into checkout (fail closed) — price amount/currency/interval come from Stripe, never from env trust alone.");
   check("SEC-COUPON-01", "coupon", "P1",
     plus.allow_promotion_codes === "true" && studentParams.allow_promotion_codes === "false" ? "PASS" : "FAIL",
     "Promotion codes allowed on Plus only, never Student",
@@ -419,11 +492,14 @@ check("SEC-OTP-04", "OTP", "P1",
   "Student OTP attempt counter is read-modify-write, not atomic",
   `${lineOf("app/api/student/verification/route.ts", /code_attempts: \(existing\.code_attempts/)} increments from a stale read; parallel guesses can each pass the <5 check and under-count attempts. Route rate limit (10/min) bounds but does not fix it.`,
   "Increment with a conditional update/RPC (attempts < max and code_hash unchanged) and fail closed when no row updates.");
+const studentEmailProbe = student ? student.buildStudentCodeEmail("123456") : null;
 check("SEC-OTP-05", "OTP", "P2",
-  has("lib/student-verification.ts", /subject:.*code/) ? "WARN" : "PASS",
+  studentEmailProbe && !studentEmailProbe.subject.includes("123456") && studentEmailProbe.text.includes("123456") ? "PASS" : "WARN",
   "Student verification code is in the email subject",
-  lineOf("lib/student-verification.ts", /subject:/),
-  "Move code out of subject to reduce lock-screen/log exposure; keep 15-min TTL, 5 attempts, 60s resend.");
+  studentEmailProbe
+    ? `Dynamic probe of buildStudentCodeEmail("123456"): subject is "${studentEmailProbe.subject}" — the code VALUE appears only in the body, never the subject. (The old probe regex /subject:.*code/ matched the word "code" in that subject line — a checker false positive; the code itself was already subject-free.)`
+    : "Student module unavailable to probe.",
+  "Keep the code value out of the subject to reduce lock-screen/log exposure; body only, 15-min TTL, 5 attempts, 60s resend.");
 
 // ------------------------------------------------------------------- SQL
 const rawSql = findFiles(/\.rpc\(|execute format|security definer/i);

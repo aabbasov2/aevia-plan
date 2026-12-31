@@ -1,9 +1,11 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
 import {
   analyticsConsent, completionEmission, minutesBucket,
   setAnalyticsConsent, track,
 } from "@/lib/analytics";
+import { isAuthRoute } from "@/lib/public-routes";
 import { useStore } from "@/lib/store";
 
 // First-party-only consent banner (2026-12-30): no third-party script is
@@ -13,6 +15,10 @@ import { useStore } from "@/lib/store";
 export function AnalyticsConsent() {
   const [show, setShow] = useState(false);
   const grantedRef = useRef(false);
+  const pathname = usePathname();
+  // Anti-slop fix 2: on AuthShell routes the banner renders in-flow below
+  // the stage (reserved layout space) instead of fixed over it.
+  const onAuthRoute = isAuthRoute(pathname ?? "");
   useEffect(() => {
     // Legacy cleanup: an older build may have left a Plausible script tag
     // or ignore flag. Removing them is not tracking; loading them was.
@@ -151,20 +157,29 @@ export function AnalyticsConsent() {
 
   // Reserve page space while the banner shows so it never covers the
   // footer CTA at scroll-end (item 23); restored on choice/unmount.
+  // Skipped on auth routes: there the banner is in-flow (its own layout
+  // space IS the reservation), so extra body padding would double it.
   const bannerRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!show || !bannerRef.current) return;
+    if (!show || onAuthRoute || !bannerRef.current) return;
     const previous = document.body.style.paddingBottom;
     document.body.style.paddingBottom = `${bannerRef.current.offsetHeight + 24}px`;
     return () => { document.body.style.paddingBottom = previous; };
-  }, [show]);
+  }, [show, onAuthRoute]);
 
   if (!show) return null;
   return (
     // Item 23 placement: docked ABOVE the mobile bottom nav (+ safe-area
-    // inset), compact card bottom-right on larger screens, theme tokens
-    // only (no per-page theme flip). Non-modal: role=region, no trap.
-    <div ref={bannerRef} role="region" aria-label="Analytics consent" className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] left-3 right-3 z-50 mx-auto max-w-md rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] p-4 shadow-xl sm:left-auto sm:right-5 md:bottom-[calc(1.25rem+env(safe-area-inset-bottom))]">
+    // inset), compact card bottom-right on larger screens. Non-modal:
+    // role=region, no trap. Anti-slop fix 2 (2026-12-31): force-dark
+    // tokens everywhere — the banner previously resolved the page theme,
+    // so on the hardcoded-charcoal auth screens under a light system
+    // theme it rendered as a cream card and, being fixed bottom-right,
+    // covered the auth form's exit links. On auth routes it now renders
+    // in-flow below the 100dvh stage instead of fixed.
+    <div ref={bannerRef} role="region" aria-label="Analytics consent" className={onAuthRoute
+      ? "force-dark relative z-50 mx-auto my-4 w-[min(28rem,calc(100%-1.5rem))] rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] p-4 shadow-xl"
+      : "force-dark fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] left-3 right-3 z-50 mx-auto max-w-md rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] p-4 shadow-xl sm:left-auto sm:right-5 md:bottom-[calc(1.25rem+env(safe-area-inset-bottom))]"}>
       <p className="text-sm text-fg">Help improve Aevia?</p>
       <p className="mt-1 text-[12px] leading-5 text-fg-muted">
         Optional first-party analytics only — no ads, no sale of data, no third-party trackers.
