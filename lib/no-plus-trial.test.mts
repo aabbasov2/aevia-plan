@@ -33,6 +33,26 @@ test("no Plus trial claims in user-facing copy or checkout", () => {
   }
 });
 
+test("pricing plan CTAs match each plan's real model (bug #79)", () => {
+  const page = readFileSync("app/pricing/page.tsx", "utf8");
+  // One honest CTA per plan: Free is free, Student starts with a free month,
+  // Plus is paid from day one and must never be labelled "Start free".
+  assert.match(page, /"Start free"/);
+  assert.match(page, /"Start free month"/);
+  assert.match(page, /"Start Plus — €9\/mo, no trial"/);
+  assert.equal(
+    (page.match(/"Start free"/g) ?? []).length,
+    1,
+    'only the Free plan may carry the plain "Start free" CTA',
+  );
+  // The false claims found live on 1 Jan 2027 must not come back:
+  // no 14-day trial of anything, and Plus is never "unlimited".
+  assert.doesNotMatch(page, /14-day free trial/i);
+  assert.doesNotMatch(page, /unlimited AI actions/i);
+  assert.doesNotMatch(page, /no monthly action cap/i);
+  assert.match(page, /300 fair-use AI planning actions a month/);
+});
+
 test("Free 15 AI actions/month remains the free offer", () => {
   assert.match(readFileSync("lib/billing.ts", "utf8"), /free: \{[^}]*aiMonthlyCap: 15/);
   assert.match(readFileSync("app/pricing/page.tsx", "utf8"), /15 AI/);
