@@ -9,6 +9,7 @@ import type { CalendarEvent } from "./types.ts";
  */
 
 export const ROTA_PHOTO_IMPORT_SOURCE = "rota-photo import";
+export const SYLLABUS_IMPORT_SOURCE = "syllabus import";
 
 /** Deterministic under injected seed/random so tests can pin the format. */
 export function createImportBatchId(seed = Date.now(), random = Math.random()): string {

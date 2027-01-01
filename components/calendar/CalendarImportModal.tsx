@@ -5,9 +5,10 @@ import { useMemo, useRef, useState } from "react";
 import { CalendarDays, Check, ChevronLeft, ChevronRight, FileImage, FileText, ImagePlus, LoaderCircle, Plus, Sparkles, Trash2, Undo2, Upload, X } from "lucide-react";
 import { AiDisclosure } from "@/components/privacy/AiDisclosure";
 import { addDays, addMonths, subDays } from "date-fns";
-import type { CalendarEvent } from "@/lib/types";
-import { LOW_CONFIDENCE_THRESHOLD } from "@/lib/ai-parse";
-import { createImportBatchId, ROTA_PHOTO_IMPORT_SOURCE } from "@/lib/import-batch";
+import type { CalendarEvent, CalendarEventRecurrence } from "@/lib/types";
+import { LOW_CONFIDENCE_THRESHOLD, resolveSyllabusDates, type CourseSyllabus } from "@/lib/ai-parse";
+import { createImportBatchId, ROTA_PHOTO_IMPORT_SOURCE, SYLLABUS_IMPORT_SOURCE } from "@/lib/import-batch";
+import { buildSyllabusReviewItems, coursePrefix, syllabusBatchIdsForCourse } from "@/lib/syllabus-commit";
 import { calendarEventInterval, findCalendarOverlaps } from "@/lib/calendar-conflicts";
 import { markIcsImportSelection, parseIcsCalendarDetailed } from "@/lib/ics-import";
 import { ImportWeekOverlay } from "./ImportWeekOverlay";
@@ -34,6 +35,12 @@ type ExtractedEvent = {
   icsUid?: string;
   alreadyImported?: boolean;
   availability?: "free";
+  /** Syllabus imports only: recurring class sessions. */
+  recurrence?: CalendarEventRecurrence;
+  /** Syllabus imports only: the linked task's real estimate + notes. */
+  taskSpec?: { durationMinutes: number; notes?: string };
+  /** Syllabus imports only: which group the review list sorts by. */
+  group?: "session" | "deadline" | "exam" | "week";
 };
 type Step = "upload" | "review" | "preview" | "success";
 type ImportOverlap = {
@@ -60,6 +67,7 @@ export function CalendarImportModal({ open, onClose, events, onImport, onUndoImp
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const icsInputRef = useRef<HTMLInputElement>(null);
+  const syllabusInputRef = useRef<HTMLInputElement>(null);
   const [step, setStep] = useState<Step>("upload");
   const [file, setFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState("");
@@ -73,7 +81,14 @@ export function CalendarImportModal({ open, onClose, events, onImport, onUndoImp
   const [rangeEnd, setRangeEnd] = useState(() => toLocalDateValue(subDays(addMonths(new Date(), 1), 1)));
   const [rangePreset, setRangePreset] = useState<string | null>("month");
   const [excluded, setExcluded] = useState<Array<{ title: string; reason: string }>>([]);
-  const [sourceKind, setSourceKind] = useState<"screenshot" | "ics">("screenshot");
+  const [sourceKind, setSourceKind] = useState<"screenshot" | "ics" | "syllabus">("screenshot");
+  const [syllabusCourses, setSyllabusCourses] = useState<CourseSyllabus[]>([]);
+  const [syllabusCourseIndex, setSyllabusCourseIndex] = useState(0);
+  const [semesterStart, setSemesterStart] = useState("");
+  const [pasteText, setPasteText] = useState("");
+  const [replaceBatchId, setReplaceBatchId] = useState("");
+  const [replaceConfirmed, setReplaceConfirmed] = useState(false);
+  const [lastImportSource, setLastImportSource] = useState(ROTA_PHOTO_IMPORT_SOURCE);
   const [lastBatchId, setLastBatchId] = useState("");
   const [importedCount, setImportedCount] = useState(0);
   const [importUndone, setImportUndone] = useState(false);
@@ -148,6 +163,7 @@ export function CalendarImportModal({ open, onClose, events, onImport, onUndoImp
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     setStep("upload"); setFile(null); setPreviewUrl(""); setItems([]); setBusy(false); setError(""); setImportNotice(""); setOverlapsAcknowledged(false);
     setExcluded([]); setLastBatchId(""); setImportedCount(0); setImportUndone(false);
+    setSyllabusCourses([]); setSyllabusCourseIndex(0); setSemesterStart(""); setPasteText(""); setReplaceBatchId(""); setReplaceConfirmed(false); setLastImportSource(ROTA_PHOTO_IMPORT_SOURCE);
   }
   function close() { reset(); onClose(); }
 
@@ -177,6 +193,13 @@ export function CalendarImportModal({ open, onClose, events, onImport, onUndoImp
   function handleFile(nextFile: File) {
     if (nextFile.name.toLowerCase().endsWith(".ics") || nextFile.type === "text/calendar") {
       void analyzeIcs(nextFile);
+      return;
+    }
+    const lowerName = nextFile.name.toLowerCase();
+    if (lowerName.endsWith(".pdf") || lowerName.endsWith(".docx")
+      || nextFile.type === "application/pdf"
+      || nextFile.type === "application/vnd.openxmlformats-officedocument.wordprocessingml.document") {
+      void analyzeSyllabusFile(nextFile);
       return;
     }
     void analyzeScreenshot(nextFile);
@@ -266,6 +289,116 @@ export function CalendarImportModal({ open, onClose, events, onImport, onUndoImp
     } finally { setBusy(false); }
   }
 
+  async function analyzeSyllabusFile(nextFile: File) {
+    const lowerName = nextFile.name.toLowerCase();
+    const kind = lowerName.endsWith(".pdf") || nextFile.type === "application/pdf" ? "pdf"
+      : lowerName.endsWith(".docx") ? "docx" : "image";
+    if (kind === "image" && !ACCEPTED_TYPES.includes(nextFile.type)) { setError("Choose a PDF, a .docx, or a PNG, JPG, or WebP photo of the syllabus."); return; }
+    const sizeLimit = kind === "image" ? MAX_FILE_SIZE : 10 * 1024 * 1024;
+    if (nextFile.size > sizeLimit) { setError("This file is too large. Syllabi up to 10 MB are supported."); return; }
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setPreviewUrl(kind === "image" ? URL.createObjectURL(nextFile) : "");
+    setFile(nextFile);
+    setBusy(true);
+    try {
+      const data = await readAsDataUrl(nextFile);
+      await analyzeSyllabus({ kind, data, mimeType: nextFile.type });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Aevia couldn’t read that file.");
+    } finally { setBusy(false); }
+  }
+
+  async function analyzeSyllabusText() {
+    if (pasteText.trim().length < 100) { setError("Paste the full syllabus text first — a few lines are not enough to build a course timeline."); return; }
+    setFile(null);
+    setBusy(true);
+    try {
+      await analyzeSyllabus({ kind: "text", text: pasteText });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Aevia couldn’t read that text.");
+    } finally { setBusy(false); }
+  }
+
+  async function analyzeSyllabus(payload: { kind: string; data?: string; text?: string; mimeType?: string }) {
+    setError("");
+    setSourceKind("syllabus");
+    setExcluded([]);
+    setOverlapsAcknowledged(false);
+    const localDate = new Intl.DateTimeFormat("en-CA").format(new Date());
+    const response = await aiFetch("/api/ai/import-syllabus", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...payload, today: localDate, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+    });
+    const result = await response.json();
+    const skipped = Array.isArray(result.excluded)
+      ? (result.excluded as Array<{ title?: unknown; reason?: unknown }>).flatMap((entry) =>
+          typeof entry?.title === "string" && entry.title.trim()
+            ? [{ title: entry.title, reason: typeof entry.reason === "string" && entry.reason.trim() ? entry.reason : "Not a course item" }]
+            : [])
+      : [];
+    setExcluded(skipped);
+    if (!response.ok) throw new Error(result.error || "Syllabus analysis failed.");
+    const courses = Array.isArray(result.courses) ? result.courses as CourseSyllabus[] : [];
+    if (!courses.length) throw new Error("No course structure was readable in that document.");
+    setSyllabusCourses(courses);
+    applySyllabusCourse(courses, 0, courses[0].semesterStart ?? "", undefined, skipped);
+  }
+
+  /** Build the review items for one extracted course at one anchor.
+   * Changing the semester start re-resolves every week-anchored item
+   * live; selection is preserved by item key across the rebuild. */
+  function applySyllabusCourse(
+    courses: CourseSyllabus[],
+    index: number,
+    anchor: string,
+    previous?: ExtractedEvent[],
+    routeExcluded: Array<{ title: string; reason: string }> = excluded,
+  ) {
+    const course = courses[index];
+    if (!course) return;
+    const fallbackAnchor = (() => {
+      const now = new Date();
+      const day = now.getDay();
+      const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((day + 6) % 7));
+      return toLocalDateValue(monday);
+    })();
+    const effectiveAnchor = anchor || course.semesterStart || fallbackAnchor;
+    setSyllabusCourseIndex(index);
+    setSemesterStart(effectiveAnchor);
+    const resolved = resolveSyllabusDates(course, effectiveAnchor);
+    const built = buildSyllabusReviewItems(resolved);
+    const previousSelection = new Map((previous ?? []).map((item) => [item.id, item.selected]));
+    setItems(built.map((item) => ({
+      id: item.key,
+      title: item.title,
+      date: item.date,
+      startTime: item.startTime,
+      durationMinutes: item.durationMinutes,
+      kind: item.kind === "task" ? "task" as const : "meeting" as const,
+      confidence: 1,
+      note: item.note ?? "",
+      needsReview: item.needsReview,
+      selected: previousSelection.get(item.key) ?? !item.needsReview,
+      allDay: item.allDay,
+      allDayDate: item.allDay ? item.date : undefined,
+      recurrence: item.recurrence,
+      taskSpec: item.taskSpec,
+      group: item.group,
+    })));
+    const undatedCount = course.deadlines.concat(course.exams)
+      .filter((entry) => !entry.date && entry.week === null).length;
+    const notices: string[] = [];
+    if (courses.length > 1) notices.push(`This file holds ${courses.length} courses — import one at a time and choose the next above when you are done.`);
+    if (!course.semesterStart) notices.push("No semester start was printed in the document. Week-based dates use the start date above — change it and every week date moves with it.");
+    if (undatedCount) notices.push(`${undatedCount} item(s) had no readable date or week and were left out — add them from the course outline if they matter.`);
+    setImportNotice(notices.join(" "));
+    setExcluded([...routeExcluded, ...course.excluded]);
+    const label = coursePrefix(course.course);
+    const earlier = syllabusBatchIdsForCourse(events, label).filter((batchId) => batchId !== lastBatchId);
+    setReplaceBatchId(earlier[0] ?? "");
+    setStep("review");
+  }
+
   function updateItem(id: string, updates: Partial<ExtractedEvent>) {
     setOverlapsAcknowledged(false);
     setItems((current) => current.map((item) => item.id === id ? { ...item, ...updates, needsReview: updates.needsReview ?? (updates.date || updates.startTime || updates.durationMinutes ? false : item.needsReview) } : item));
@@ -299,10 +432,15 @@ export function CalendarImportModal({ open, onClose, events, onImport, onUndoImp
         item.title.trim() && parseLocalDateInput(item.date) && item.startTime &&
         item.durationMinutes >= 5 && item.durationMinutes <= 10080);
       if (!ready.length) { setError("Nothing valid to import. Check dates, titles, and durations."); return; }
-      // Screenshot imports are tagged as one batch so the whole set can
-      // be undone as one from the success step. This is the only place
-      // anything is written — the review/preview steps are read-only.
-      const batchId = sourceKind === "screenshot" ? createImportBatchId() : "";
+      // Screenshot and syllabus imports are tagged as one batch so the
+      // whole set can be undone as one from the success step. This is the
+      // only place anything is written — the review/preview steps are
+      // read-only. A confirmed syllabus re-import replaces the previous
+      // batch of the same course instead of doubling it.
+      const batchId = sourceKind === "screenshot" || sourceKind === "syllabus" ? createImportBatchId() : "";
+      if (sourceKind === "syllabus" && replaceBatchId && replaceConfirmed && onUndoImport) {
+        onUndoImport(replaceBatchId);
+      }
       onImport(ready.map((item) => ({
         title: item.title.trim().slice(0, 300),
         start: new Date(`${item.date}T${item.startTime}`).toISOString(),
@@ -312,11 +450,14 @@ export function CalendarImportModal({ open, onClose, events, onImport, onUndoImp
         allDayDate: item.allDay ? item.date : undefined,
         icsUid: item.icsUid,
         availability: item.availability,
+        recurrence: item.recurrence,
+        taskSpec: item.taskSpec,
         origin: "user" as const,
         locked: true,
-        project: "personal" as const,
-        ...(batchId ? { importSource: ROTA_PHOTO_IMPORT_SOURCE, importBatchId: batchId } : {}),
+        project: sourceKind === "syllabus" ? "university" as const : "personal" as const,
+        ...(batchId ? { importSource: sourceKind === "syllabus" ? SYLLABUS_IMPORT_SOURCE : ROTA_PHOTO_IMPORT_SOURCE, importBatchId: batchId } : {}),
       })));
+      setLastImportSource(sourceKind === "syllabus" ? SYLLABUS_IMPORT_SOURCE : ROTA_PHOTO_IMPORT_SOURCE);
       setLastBatchId(batchId);
       setImportedCount(ready.length);
       setImportUndone(false);
@@ -366,8 +507,22 @@ export function CalendarImportModal({ open, onClose, events, onImport, onUndoImp
           {/* Local blob preview; next/image cannot optimize object URLs. */}
           {/* eslint-disable-next-line @next/next/no-img-element */}
           {previewUrl && <img src={previewUrl} alt="Selected calendar screenshot" className="mx-auto mt-5 max-h-40 max-w-full rounded-lg border border-[var(--border)] object-contain" />}
+          <div className="mt-5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/35 p-4 text-left">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div><p className="text-xs text-fg">Import a syllabus</p><p className="mt-1 text-[10px] leading-4 text-fg-subtle">Aevia reads the whole course outline — class times, weekly topics, deadlines and exams — and builds the semester timeline. Imports are not metered against your AI allowance within a generous fair-use limit.</p></div>
+            </div>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button type="button" className="btn btn-gold h-9 px-4" onClick={() => syllabusInputRef.current?.click()}><FileText size={13} />Choose syllabus (PDF, .docx or photo)</button>
+            </div>
+            <label className="mt-3 block text-[10px] text-fg-subtle">…or paste the syllabus text
+              <textarea value={pasteText} onChange={(event) => setPasteText(event.target.value)} rows={4} placeholder="Paste the course outline here — weeks, deadlines, class times…" className="mt-1 w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-2 text-xs leading-5 text-fg outline-none focus:border-gold" />
+            </label>
+            <button type="button" className="btn mt-2 h-8 px-3 text-[11px]" disabled={busy || pasteText.trim().length < 100} onClick={() => void analyzeSyllabusText()}>Read pasted syllabus</button>
+            <p className="mt-3 text-[10px] leading-4 text-fg-subtle">Syllabus files and text are sent to <strong className="font-medium text-fg">OpenAI</strong>, our AI provider, to extract the course structure. Scanned PDFs have no text layer — upload photos of the pages instead. You review everything before anything is added.</p>
+          </div>
+          <input ref={syllabusInputRef} type="file" className="hidden" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/png,image/jpeg,image/webp" onChange={(e) => { const picked = e.target.files?.[0]; if (picked) void analyzeSyllabusFile(picked); e.currentTarget.value = ""; }} />
           <div onDragEnter={(e) => { e.preventDefault(); setDragging(true); }} onDragOver={(e) => e.preventDefault()} onDragLeave={() => setDragging(false)} onDrop={(e) => { e.preventDefault(); setDragging(false); const dropped = e.dataTransfer.files[0]; if (dropped) handleFile(dropped); }} className={`mt-5 flex min-h-44 w-full flex-col items-center justify-center rounded-xl border border-dashed px-5 transition ${dragging ? "border-gold bg-[var(--gold)]/10" : "border-[var(--border-strong)] bg-[var(--surface-2)]/40"}`}>
-            {busy ? <><LoaderCircle size={25} className="animate-spin text-gold" /><span className="mt-3 text-sm text-fg">{file?.name.toLowerCase().endsWith(".ics") ? "Reading calendar events" : "Finding events and times"}</span><span className="mt-1 text-xs text-fg-muted">This may take a few seconds…</span></> : <><ImagePlus size={24} className="text-gold" /><span className="mt-3 text-sm text-fg">Drop a screenshot or .ics file here</span><span className="mt-1 text-xs text-fg-muted">or choose a file from your device</span><span className="mt-4 flex flex-wrap justify-center gap-2"><button type="button" className="btn btn-gold h-9 px-4" onClick={() => inputRef.current?.click()}><Upload size={13} />Choose screenshot</button><button type="button" className="btn h-9 px-4" onClick={() => icsInputRef.current?.click()}><FileText size={13} />Choose .ics file</button></span><span className="mt-3 text-[10px] text-fg-subtle">PNG, JPG, WebP, or ICS · Up to 8 MB</span></>}
+            {busy ? <><LoaderCircle size={25} className="animate-spin text-gold" /><span className="mt-3 text-sm text-fg">{sourceKind === "syllabus" ? "Reading your syllabus" : file?.name.toLowerCase().endsWith(".ics") ? "Reading calendar events" : "Finding events and times"}</span><span className="mt-1 text-xs text-fg-muted">This may take a few seconds…</span></> : <><ImagePlus size={24} className="text-gold" /><span className="mt-3 text-sm text-fg">Drop a screenshot or .ics file here</span><span className="mt-1 text-xs text-fg-muted">or choose a file from your device</span><span className="mt-4 flex flex-wrap justify-center gap-2"><button type="button" className="btn btn-gold h-9 px-4" onClick={() => inputRef.current?.click()}><Upload size={13} />Choose screenshot</button><button type="button" className="btn h-9 px-4" onClick={() => icsInputRef.current?.click()}><FileText size={13} />Choose .ics file</button></span><span className="mt-3 text-[10px] text-fg-subtle">PNG, JPG, WebP, or ICS · Up to 8 MB</span></>}
           </div>
           <input ref={inputRef} type="file" className="hidden" accept="image/png,image/jpeg,image/webp" onChange={(e) => { const picked = e.target.files?.[0]; if (picked) handleFile(picked); e.currentTarget.value = ""; }} />
           <input ref={icsInputRef} type="file" className="hidden" accept=".ics,text/calendar" onChange={(e) => { const picked = e.target.files?.[0]; if (picked) handleFile(picked); e.currentTarget.value = ""; }} />
@@ -380,6 +535,14 @@ export function CalendarImportModal({ open, onClose, events, onImport, onUndoImp
             <div className="flex items-center gap-2 text-xs text-fg-muted">{file?.name.toLowerCase().endsWith(".ics") ? <FileText size={14} className="text-gold" /> : <FileImage size={14} className="text-gold" />}{file?.name}<span>·</span>{items.length} items found</div>
             <button className="btn h-8 px-3 text-[11px]" onClick={() => { setStep("upload"); setError(""); }}>Choose another file</button>
           </div>
+          {sourceKind === "syllabus" && syllabusCourses.length > 0 && <div className="mb-4 rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/35 p-3">
+            <div className="flex flex-wrap items-end gap-3">
+              {syllabusCourses.length > 1 && <label className="text-[10px] text-fg-subtle">Course<select value={syllabusCourseIndex} onChange={(event) => applySyllabusCourse(syllabusCourses, Number(event.target.value), semesterStart, items)} className="mt-1 h-9 w-full min-w-44 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 text-xs text-fg outline-none focus:border-gold">{syllabusCourses.map((course, index) => <option key={index} value={index}>{coursePrefix(course.course)}</option>)}</select></label>}
+              <label className="text-[10px] text-fg-subtle">Semester starts<input type="date" value={semesterStart} onChange={(event) => { if (event.target.value) applySyllabusCourse(syllabusCourses, syllabusCourseIndex, event.target.value, items); }} className="mt-1 h-9 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 text-xs text-fg outline-none focus:border-gold" /></label>
+              <p className="max-w-56 text-[10px] leading-4 text-fg-subtle">Week-based dates hang off this start date. Sessions run as weekly events; deadlines, exams and weekly topics become tasks.</p>
+            </div>
+            {replaceBatchId && onUndoImport && <label className="mt-3 flex cursor-pointer items-start gap-2 text-[11px] leading-4 text-fg-muted"><input type="checkbox" className="mt-0.5 accent-[var(--gold)]" checked={replaceBatchId !== "" && replaceConfirmed} onChange={(event) => setReplaceConfirmed(event.target.checked)} />Replace your earlier import of this course (removes the previous set when this one is imported)</label>}
+          </div>}
           <div className="mb-3 flex items-center justify-between text-[11px] text-fg-subtle"><span>Confirm dates, times, and event types</span><button className="text-gold hover:underline" onClick={() => { setOverlapsAcknowledged(false); setItems((current) => current.map((item) => ({ ...item, selected: !current.every((row) => row.selected) }))); }}>{items.every((item) => item.selected) ? "Deselect all" : "Select all"}</button></div>
           {sourceKind === "screenshot" && items.length > 0 && <div className="mb-4"><ImportWeekOverlay candidates={items} existing={events} /></div>}
           {importNotice && <p role="status" className="mb-3 rounded-lg border border-[var(--border)] bg-[var(--surface-2)]/45 px-3 py-2 text-[11px] leading-4 text-fg-muted">{importNotice}</p>}
@@ -389,6 +552,7 @@ export function CalendarImportModal({ open, onClose, events, onImport, onUndoImp
             {items.map((item) => <div key={item.id} className={`rounded-xl border p-3 transition ${item.selected ? "border-[var(--border)] bg-[var(--surface-2)]/45" : "border-[var(--border)]/50 opacity-55"}`}>
               <div className="flex items-start gap-3">
                 <input type="checkbox" className="mt-2 accent-[var(--gold)]" checked={item.selected} onChange={(e) => updateItem(item.id, { selected: e.target.checked })} aria-label={`Import ${item.title}`} />
+                {item.group && <span className="mt-1.5 shrink-0 rounded-full border border-[var(--border)] px-2 py-0.5 text-[9px] uppercase tracking-wide text-fg-muted">{item.group === "session" ? "Session" : item.group === "deadline" ? "Deadline" : item.group === "exam" ? "Exam" : "Week topic"}</span>}
                 <div className="grid min-w-0 flex-1 grid-cols-1 gap-2 sm:grid-cols-[minmax(130px,1.3fr)_minmax(125px,1fr)_100px_110px_110px]">
                   <label className="min-w-0 text-[10px] text-fg-subtle">Title<input value={item.title} onChange={(e) => updateItem(item.id, { title: e.target.value })} className={`mt-1 h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 text-xs text-fg outline-none focus:border-gold ${lowConfidence(item, "title") ? "ring-1 ring-[var(--gold)]" : ""}`} />{lowConfidence(item, "title") && <span className="mt-1 block text-[9px] text-gold">Low confidence — check the title</span>}</label>
                   <label className="text-[10px] text-fg-subtle">Date<input type="date" value={item.date} onChange={(e) => updateItem(item.id, { date: e.target.value })} className={`mt-1 h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 text-xs text-fg outline-none focus:border-gold ${lowConfidence(item, "date") ? "ring-1 ring-[var(--gold)]" : ""}`} />{lowConfidence(item, "date") && <span className="mt-1 block text-[9px] text-gold">Low confidence — check the date</span>}</label>
@@ -409,7 +573,7 @@ export function CalendarImportModal({ open, onClose, events, onImport, onUndoImp
           </div>
           {sourceKind === "screenshot" && <button type="button" className="btn mt-3 h-8 px-3 text-[11px]" onClick={addItem}><Plus size={12} />Add an event the reader missed</button>}
           {excluded.length > 0 && <ExcludedList items={excluded} />}
-          <p className="mt-4 flex items-center gap-2 text-[10px] leading-4 text-fg-subtle"><Sparkles size={12} className="shrink-0 text-gold" />Check the extracted items before importing. Aevia may move its generated lunch to avoid imported events.</p>
+          <p className="mt-4 flex items-center gap-2 text-[10px] leading-4 text-fg-subtle"><Sparkles size={12} className="shrink-0 text-gold" />Check the extracted items before importing. Nothing is added until you confirm on the next step.</p>
         </div>}
 
         {step === "preview" && <div className="mx-auto max-w-2xl">
@@ -437,7 +601,7 @@ export function CalendarImportModal({ open, onClose, events, onImport, onUndoImp
 
         {step === "success" && <div className="mx-auto max-w-md py-10 text-center"><span className="mx-auto grid h-14 w-14 place-items-center rounded-full border border-emerald-400/40 bg-emerald-400/10 text-emerald-300"><Check size={25} /></span><h3 className="display mt-5 text-2xl text-fg">Your calendar has been updated</h3><p className="mt-2 text-sm text-fg-muted">{selectedItems.filter((item) => item.startTime && item.durationMinutes >= 5).length} calendar items added, including {selectedItems.filter((item) => item.kind === "task" && item.startTime && item.durationMinutes >= 5).length} tasks in your task list.</p>
           {lastBatchId && !importUndone && <div className="mt-5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/35 px-4 py-3">
-            <p className="text-[11px] leading-4 text-fg-muted">Added as one batch from {ROTA_PHOTO_IMPORT_SOURCE}. Wrong screenshot? Remove the whole set at once — this cannot be undone.</p>
+            <p className="text-[11px] leading-4 text-fg-muted">Added as one batch from {lastImportSource}. Wrong file? Remove the whole set at once — this cannot be undone.</p>
             {onUndoImport && <button type="button" className="btn mt-3 h-9 px-4 text-[11px]" onClick={() => { onUndoImport(lastBatchId); setImportUndone(true); }}><Undo2 size={13} />Undo this import ({importedCount} item{importedCount === 1 ? "" : "s"})</button>}
           </div>}
           {lastBatchId && importUndone && <p role="status" className="mt-5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/35 px-4 py-3 text-[11px] leading-4 text-fg-muted">Import undone — the {importedCount} item{importedCount === 1 ? "" : "s"} from this batch were removed from your calendar.</p>}
@@ -460,8 +624,8 @@ function lowConfidence(item: ExtractedEvent, field: keyof FieldConfidence) {
 }
 function ExcludedList({ items }: { items: Array<{ title: string; reason: string }> }) {
   return <div className="mt-4 rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/35 p-3">
-    <p className="text-[11px] text-fg">Skipped from this screenshot ({items.length})</p>
-    <p className="mt-0.5 text-[10px] leading-4 text-fg-subtle">Visible in the screenshot but not imported — all-day and untimed items stay out of the timed calendar. Nothing below was added.</p>
+    <p className="text-[11px] text-fg">Skipped items ({items.length})</p>
+    <p className="mt-0.5 text-[10px] leading-4 text-fg-subtle">Seen in the source but not imported. Nothing below was added.</p>
     <ul className="mt-2 space-y-1">{items.map((entry, index) => <li key={`${entry.title}-${index}`} className="text-[10px] leading-4 text-fg-muted">{entry.title} <span className="text-fg-subtle">— {entry.reason}</span></li>)}</ul>
   </div>;
 }

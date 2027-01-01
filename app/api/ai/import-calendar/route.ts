@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAiUser } from "@/lib/api-guard";
 import { normalizeImportEvents, normalizeImportExcluded, resolveToday } from "@/lib/ai-parse";
-import { AI_VISION_WEIGHT, reserveAiCall } from "@/lib/ai-quota";
+import { reserveImportCall } from "@/lib/ai-quota";
 import { bodyTooLarge } from "@/lib/ai-request";
 import { generateAiContent } from "@/lib/ai-provider";
 
@@ -48,12 +48,15 @@ export async function POST(request: Request) {
 
   const today = resolveToday(body.today);
 
-  // Vision counts 3 quota units (cost). Reserve after image validation so
-  // rejected uploads never consume allowance; refund on provider failure.
-  const reservation = await reserveAiCall({
+  // Fair-use import metering (syllabus plan §8): imports draw from the
+  // per-semester import bucket first (no AI-credit cost); past the cap
+  // they fall back to AI credits at vision weight. Reserve after image
+  // validation so rejected uploads never consume either bucket; refund
+  // on provider failure.
+  const reservation = await reserveImportCall({
     userId: guard.userId,
     plan: guard.plan,
-    weight: AI_VISION_WEIGHT,
+    accountCreatedAt: guard.accountCreatedAt,
     idempotencyKey: request.headers.get("idempotency-key"),
   });
   if (!reservation.allowed) {
@@ -87,7 +90,7 @@ export async function POST(request: Request) {
       {
         kind: "vision",
         route: "import-calendar",
-        spendReserveMicroEur: reservation.spendReserveMicroEur, userId: guard.userId, units: AI_VISION_WEIGHT,
+        spendReserveMicroEur: reservation.spendReserveMicroEur, userId: guard.userId, units: reservation.ledgerUnits,
         onSpendRecorded: reservation.markSpendRecorded,
         validateText: (text) => {
           const candidate = parseModelJson(text);
@@ -116,7 +119,7 @@ export async function POST(request: Request) {
     console.info("Calendar import extraction", { eventCount: events.length, excludedCount: excluded.length });
     if (!events.length) {
       // Parseable-but-useless (events:[] or nothing resolvable): the
-      // user got no import, so the 3 vision units come back. The
+      // user got no import, so the bucket/allowance comes back. The
       // excluded list still travels with the error so the UI can show
       // what was seen and skipped (e.g. only all-day banners).
       await reservation.refund();

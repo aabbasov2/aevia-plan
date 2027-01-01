@@ -127,7 +127,11 @@ export async function reserveAiCall(input: {
 }): Promise<AiReservation> {
   const now = input.now ?? new Date();
   const store = input.store ?? defaultAiCounterStore();
-  const weight = Math.max(1, Math.floor(input.weight ?? 1));
+  // Weight 0 is a real case (fair-use import bucket, §8 of the syllabus
+  // plan): the call still reserves spend against the global ceiling and
+  // still honours idempotency, but draws nothing from the user's AI
+  // allowance — neither the monthly cap nor the daily sub-cap.
+  const weight = Math.max(0, Math.floor(input.weight ?? 1));
   const plan = PLANS[input.plan];
   const monthReset = nextMonthStart(now);
   const dayReset = nextDayStart(now);
@@ -200,8 +204,13 @@ export async function reserveAiCall(input: {
       }
     }
 
-    const monthCount = await store.increment(monthKey, weight, monthTtl);
-    if (monthCount > plan.aiMonthlyCap) {
+    let monthCount = 0;
+    if (weight > 0) {
+      monthCount = await store.increment(monthKey, weight, monthTtl);
+    } else {
+      monthCount = (await store.get(monthKey)) ?? 0;
+    }
+    if (weight > 0 && monthCount > plan.aiMonthlyCap) {
       await releaseSpend();
       await releaseIdem();
       await store.decrement(monthKey, weight);
@@ -221,8 +230,8 @@ export async function reserveAiCall(input: {
       };
     }
 
-    const dayCount = await store.increment(dayKey, weight, dayTtl);
-    if (dayCount > plan.aiDailySubCap) {
+    const dayCount = weight > 0 ? await store.increment(dayKey, weight, dayTtl) : 0;
+    if (weight > 0 && dayCount > plan.aiDailySubCap) {
       await releaseSpend();
       await releaseIdem();
       await store.decrement(dayKey, weight);
@@ -383,4 +392,131 @@ export async function reserveAnonAiAttempt(input: {
     // Shared store unreachable: fail closed for AI (spec).
     return { allowed: false, shared, duplicate: false, retryAfterSeconds: 60 };
   }
+}
+
+// --- Import fair-use bucket (syllabus plan §8, settled 1 Jan 2027) ---------
+//
+// Syllabus AND rota imports — file or photo/screenshot, one pipeline,
+// one bucket — are NOT counted against AI credits inside a generous
+// per-semester fair-use cap (Free 25 / Student 75 / Plus 100). Past the
+// cap an import falls back to today's behaviour exactly: AI_VISION_WEIGHT
+// against the normal AI allowance (the cost valve). Either way the
+// provider spend is real, so the €50/mo global ceiling is reserved and
+// recorded identically on both paths — a ceiling trip blocks imports
+// too. Public framing is "not metered"; the caps are an abuse bound,
+// not a product limit a normal student can reach (5–8 courses/semester
+// ≈ 15–25 imports including retries).
+
+export const IMPORT_FAIR_USE_CAPS: Record<PlanId, number> = {
+  free: 25,
+  student: 75,
+  plus: 100,
+};
+
+export const IMPORT_SEMESTER_MONTHS = 6;
+
+function addMonthsUtc(date: Date, months: number): Date {
+  const day = date.getUTCDate();
+  const target = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + months, 1));
+  const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
+  target.setUTCDate(Math.min(day, lastDay));
+  target.setUTCHours(date.getUTCHours(), date.getUTCMinutes(), date.getUTCSeconds(), date.getUTCMilliseconds());
+  return target;
+}
+
+/**
+ * Rolling 6-month semester windows anchored to account creation
+ * (plan §8: zero new data, deterministic, and at 25/75/100 the
+ * generosity makes academic-calendar misalignment harmless).
+ * Window N = [created + 6N months, created + 6(N+1) months).
+ */
+export function importSemesterWindow(
+  accountCreatedAt: string | undefined,
+  now = new Date(),
+): { index: number; start: Date; end: Date } {
+  const parsed = accountCreatedAt ? new Date(accountCreatedAt) : null;
+  const anchor = parsed && Number.isFinite(parsed.getTime()) && parsed.getTime() <= now.getTime() ? parsed : now;
+  let index = 0;
+  while (addMonthsUtc(anchor, IMPORT_SEMESTER_MONTHS * (index + 1)).getTime() <= now.getTime()) index += 1;
+  return {
+    index,
+    start: addMonthsUtc(anchor, IMPORT_SEMESTER_MONTHS * index),
+    end: addMonthsUtc(anchor, IMPORT_SEMESTER_MONTHS * (index + 1)),
+  };
+}
+
+export type ImportReservation = AiReservation & {
+  /** Which bucket paid: the fair-use import bucket or AI credits. */
+  bucket: "fair-use" | "ai-credits";
+  /** Imports used in the current semester window, this one included. */
+  importsUsed: number;
+  importsCap: number;
+  /** Units the caller must record in the usage ledger (0 in-bucket). */
+  ledgerUnits: number;
+};
+
+/**
+ * Reserve one import (either pipeline) under the §8 model. The import
+ * counter is incremented FIRST (the increment is the check, so
+ * concurrent imports cannot both slip under the cap); a denied or
+ * refunded reservation gives the slot back, mirroring reserveAiCall's
+ * refund symmetry — an unusable extraction refunds whichever bucket
+ * paid.
+ */
+export async function reserveImportCall(input: {
+  userId: string;
+  plan: PlanId;
+  accountCreatedAt?: string;
+  idempotencyKey?: string | null;
+  idempotencyScope?: string | null;
+  now?: Date;
+  store?: CounterStore;
+}): Promise<ImportReservation> {
+  const now = input.now ?? new Date();
+  const store = input.store ?? defaultAiCounterStore();
+  const cap = IMPORT_FAIR_USE_CAPS[input.plan];
+  const window = importSemesterWindow(input.accountCreatedAt, now);
+  const importKey = `aevia:ai:imports:${input.userId}:${window.index}`;
+  const importTtl = Math.max(60, Math.ceil((window.end.getTime() - now.getTime()) / 1000)) + 3600;
+
+  let importsUsed = Number.POSITIVE_INFINITY;
+  try {
+    importsUsed = await store.increment(importKey, 1, importTtl);
+  } catch {
+    // Store unreachable: fall through to the credit path, whose own
+    // fail-closed gate returns the honest 503.
+  }
+  const inBucket = importsUsed <= cap;
+  const releaseImportSlot = async () => {
+    if (!inBucket) return;
+    try { await store.decrement(importKey, 1); } catch { /* counter expires with the window */ }
+  };
+
+  const inner = await reserveAiCall({
+    userId: input.userId,
+    plan: input.plan,
+    weight: inBucket ? 0 : AI_VISION_WEIGHT,
+    idempotencyKey: input.idempotencyKey,
+    idempotencyScope: input.idempotencyScope,
+    now,
+    store,
+  });
+  if (!inner.allowed) {
+    await releaseImportSlot();
+    return { ...inner, bucket: inBucket ? "fair-use" : "ai-credits", importsUsed: Math.min(importsUsed, cap), importsCap: cap, ledgerUnits: 0 };
+  }
+  let refunded = false;
+  return {
+    ...inner,
+    bucket: inBucket ? "fair-use" : "ai-credits",
+    importsUsed: inBucket ? importsUsed : cap,
+    importsCap: cap,
+    ledgerUnits: inBucket ? 0 : AI_VISION_WEIGHT,
+    refund: async () => {
+      if (refunded) return;
+      refunded = true;
+      await inner.refund();
+      await releaseImportSlot();
+    },
+  };
 }

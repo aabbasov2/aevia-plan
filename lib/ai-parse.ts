@@ -452,3 +452,373 @@ export function commandOutputUseless(parsed: Record<string, unknown>): boolean {
 export function isUsableFocusStep(step: unknown): step is string {
   return typeof step === "string" && step.trim().split(/\s+/).filter(Boolean).length >= 3;
 }
+
+// --- Syllabus import (Stage 2, syllabus import v1) --------------------------
+//
+// Same trust rules as the rota import: model output is untrusted, the
+// model NEVER calculates absolute dates from relative ones, and every
+// item carries per-field confidence + needsReview so the confirm screen
+// is a real safety net. Weekday names are matched in English AND
+// Estonian (plan §7: ET syllabi are a first-class case, and the rota
+// normalizer's English-only assumption must not be repeated here).
+
+export type SyllabusSessionKind = "lecture" | "seminar" | "lab" | "other";
+export type SyllabusDeadlineKind = "assignment" | "quiz" | "project" | "report" | "other";
+
+export type SyllabusCourseInfo = {
+  name: string;
+  code?: string;
+  institution?: string;
+  instructor?: string;
+  credits?: number;
+  confidence: number;
+};
+
+export type SyllabusSession = {
+  /** JavaScript weekday: 0 = Sunday … 6 = Saturday. */
+  weekday: number;
+  startTime: string;
+  endTime: string;
+  location?: string;
+  kind: SyllabusSessionKind;
+  /** 1-based semester weeks this slot runs in; omitted = every week. */
+  weeks?: number[];
+  confidence: number;
+  needsReview: boolean;
+};
+
+export type SyllabusWeek = {
+  week: number;
+  topic: string;
+  readings: string[];
+  confidence: number;
+  needsReview: boolean;
+};
+
+export type SyllabusDatedItem = {
+  title: string;
+  kind?: SyllabusDeadlineKind;
+  /** Absolute date printed in the document, else null. */
+  date: string | null;
+  /** 1-based semester week printed in the document, else null. */
+  week: number | null;
+  time?: string;
+  location?: string;
+  weightPercent?: number;
+  /** Estimated work minutes when the document states an estimate. */
+  durationMinutes?: number;
+  confidence: number;
+  /** Certainty for the DATE specifically — the trust-critical field. */
+  dateConfidence: number;
+  needsReview: boolean;
+};
+
+export type CourseSyllabus = {
+  course: SyllabusCourseInfo;
+  semesterStart: string | null;
+  semesterEnd: string | null;
+  sessions: SyllabusSession[];
+  weeks: SyllabusWeek[];
+  deadlines: SyllabusDatedItem[];
+  exams: SyllabusDatedItem[];
+  excluded: ExcludedImportItem[];
+  confidence: number;
+};
+
+const WEEKDAY_NAMES: Record<string, number> = {
+  sunday: 0, monday: 1, tuesday: 2, wednesday: 3, thursday: 4, friday: 5, saturday: 6,
+  // Estonian weekday names (nominative + common genitive/abbreviated forms).
+  pühapäev: 0, pühapev: 0, esmaspäev: 1, esmaspaev: 1, teisipäev: 2, teisispaev: 2,
+  kolmapäev: 3, kolmapaev: 3, neljapäev: 4, neljapaev: 4, reede: 5, laupäev: 6, laupaev: 6,
+};
+
+export function parseSyllabusWeekday(value: unknown): number | null {
+  if (typeof value === "number" && Number.isInteger(value)) {
+    // ISO convention from models: 1 = Monday … 7 = Sunday.
+    if (value >= 1 && value <= 7) return value % 7;
+    return null;
+  }
+  if (typeof value !== "string") return null;
+  const key = value.trim().toLowerCase();
+  if (key in WEEKDAY_NAMES) return WEEKDAY_NAMES[key];
+  // Tolerate trailing punctuation / extra words ("Monday (lecture)").
+  const firstWord = key.split(/[\s(,]/)[0];
+  return firstWord in WEEKDAY_NAMES ? WEEKDAY_NAMES[firstWord] : null;
+}
+
+function clampConfidence(value: unknown, fallback = 0): number {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.max(0, Math.min(1, value))
+    : fallback;
+}
+
+function cleanShortText(value: unknown, max = 180): string {
+  return typeof value === "string" ? value.trim().replace(/\s+/g, " ").slice(0, max) : "";
+}
+
+function parseWeekNumber(value: unknown): number | null {
+  if (typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 60) return value;
+  if (typeof value === "string") {
+    const match = value.match(/\b(\d{1,2})\b/);
+    if (match) {
+      const parsed = Number(match[1]);
+      if (parsed >= 1 && parsed <= 60) return parsed;
+    }
+  }
+  return null;
+}
+
+function normalizeSyllabusSession(raw: unknown): SyllabusSession | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const record = raw as Record<string, unknown>;
+  const weekday = parseSyllabusWeekday(record.weekday);
+  const startTime = parseImportTime(record.startTime);
+  const endTime = parseImportTime(record.endTime);
+  if (weekday === null || !startTime || !endTime || startTime >= endTime) return null;
+  const confidence = clampConfidence(record.confidence);
+  const kindRaw = typeof record.kind === "string" ? record.kind.toLowerCase() : "";
+  const kind: SyllabusSessionKind = kindRaw === "lecture" || kindRaw === "seminar" || kindRaw === "lab" ? kindRaw : "other";
+  const weeks = Array.isArray(record.weeks)
+    ? [...new Set(record.weeks.map(parseWeekNumber).filter((week): week is number => week !== null))].sort((a, b) => a - b)
+    : undefined;
+  return {
+    weekday,
+    startTime,
+    endTime,
+    location: cleanShortText(record.location, 120) || undefined,
+    kind,
+    weeks: weeks && weeks.length ? weeks.slice(0, 60) : undefined,
+    confidence,
+    needsReview: record.needsReview === true || confidence < LOW_CONFIDENCE_THRESHOLD,
+  };
+}
+
+function normalizeSyllabusDatedItem(raw: unknown, isExam: boolean): SyllabusDatedItem | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const record = raw as Record<string, unknown>;
+  const title = cleanShortText(record.title);
+  if (!title) return null;
+  const printedDate = typeof record.date === "string" && isRealDateString(record.date) ? record.date : null;
+  const invalidDateSupplied = record.date !== null && record.date !== undefined && record.date !== "" && !printedDate;
+  const week = parseWeekNumber(record.week);
+  const confidence = clampConfidence(record.confidence);
+  const dateConfidence = invalidDateSupplied
+    ? 0
+    : clampConfidence(
+        (record.fieldConfidence as Record<string, unknown> | undefined)?.date ?? record.dateConfidence,
+        printedDate ? confidence : 0,
+      );
+  const time = parseImportTime(record.time);
+  const weight = typeof record.weightPercent === "number" && Number.isFinite(record.weightPercent)
+    ? Math.max(0, Math.min(100, record.weightPercent))
+    : undefined;
+  const duration = typeof record.durationMinutes === "number" && Number.isFinite(record.durationMinutes)
+    ? Math.min(TASK_DURATION_CAP_MINUTES, Math.max(15, Math.round(record.durationMinutes)))
+    : undefined;
+  const kindRaw = typeof record.kind === "string" ? record.kind.toLowerCase() : "";
+  const kind: SyllabusDeadlineKind | undefined = isExam
+    ? undefined
+    : (["assignment", "quiz", "project", "report"] as const).find((candidate) => candidate === kindRaw) ?? "other";
+  return {
+    title,
+    kind,
+    date: printedDate,
+    week,
+    time: time || undefined,
+    location: cleanShortText(record.location, 120) || undefined,
+    weightPercent: weight,
+    durationMinutes: duration,
+    confidence,
+    dateConfidence,
+    // Undatable items (no date, no week) and items whose date could not
+    // be validated are always flagged: the confirm screen must surface
+    // them, and the commit path skips anything still undated.
+    needsReview: record.needsReview === true
+      || confidence < LOW_CONFIDENCE_THRESHOLD
+      || dateConfidence < LOW_CONFIDENCE_THRESHOLD
+      || (!printedDate && week === null),
+  };
+}
+
+function normalizeCourseSyllabus(raw: unknown): CourseSyllabus | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const record = raw as Record<string, unknown>;
+  const courseRaw = record.course && typeof record.course === "object" && !Array.isArray(record.course)
+    ? record.course as Record<string, unknown>
+    : {};
+  const name = cleanShortText(courseRaw.name, 200);
+  if (!name) return null;
+  const credits = typeof courseRaw.credits === "number" && Number.isFinite(courseRaw.credits)
+    ? Math.max(0, Math.min(60, courseRaw.credits))
+    : undefined;
+  const sessions = Array.isArray(record.sessions)
+    ? record.sessions.slice(0, 40).flatMap((item) => {
+        const session = normalizeSyllabusSession(item);
+        return session ? [session] : [];
+      }).slice(0, 20)
+    : [];
+  const weeks = Array.isArray(record.weeks)
+    ? record.weeks.slice(0, 80).flatMap((item): SyllabusWeek[] => {
+        if (!item || typeof item !== "object" || Array.isArray(item)) return [];
+        const entry = item as Record<string, unknown>;
+        const week = parseWeekNumber(entry.week);
+        const topic = cleanShortText(entry.topic, 240);
+        if (week === null || !topic) return [];
+        const confidence = clampConfidence(entry.confidence);
+        const readings = Array.isArray(entry.readings)
+          ? entry.readings.map((reading) => cleanShortText(reading, 200)).filter(Boolean).slice(0, 12)
+          : [];
+        return [{ week, topic, readings, confidence, needsReview: entry.needsReview === true || confidence < LOW_CONFIDENCE_THRESHOLD }];
+      }).sort((a, b) => a.week - b.week).slice(0, 60)
+    : [];
+  const deadlines = Array.isArray(record.deadlines)
+    ? record.deadlines.slice(0, 80).flatMap((item) => {
+        const parsed = normalizeSyllabusDatedItem(item, false);
+        return parsed ? [parsed] : [];
+      }).slice(0, 60)
+    : [];
+  const exams = Array.isArray(record.exams)
+    ? record.exams.slice(0, 40).flatMap((item) => {
+        const parsed = normalizeSyllabusDatedItem(item, true);
+        return parsed ? [parsed] : [];
+      }).slice(0, 20)
+    : [];
+  return {
+    course: {
+      name,
+      code: cleanShortText(courseRaw.code, 40) || undefined,
+      institution: cleanShortText(courseRaw.institution, 120) || undefined,
+      instructor: cleanShortText(courseRaw.instructor, 120) || undefined,
+      credits,
+      confidence: clampConfidence(courseRaw.confidence ?? record.confidence),
+    },
+    semesterStart: typeof record.semesterStart === "string" && isRealDateString(record.semesterStart) ? record.semesterStart : null,
+    semesterEnd: typeof record.semesterEnd === "string" && isRealDateString(record.semesterEnd) ? record.semesterEnd : null,
+    sessions,
+    weeks,
+    deadlines,
+    exams,
+    excluded: normalizeImportExcluded(record),
+    confidence: clampConfidence(record.confidence),
+  };
+}
+
+/**
+ * Validate a syllabus extraction. Accepts either a single course object
+ * or { courses: [...] } (multi-course files, plan §7). Courses with no
+ * name or no usable content at all are dropped, never invented.
+ */
+export function normalizeSyllabus(value: unknown): CourseSyllabus[] {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return [];
+  const record = value as Record<string, unknown>;
+  const rawCourses = Array.isArray(record.courses) ? record.courses : [record];
+  return rawCourses.slice(0, 10).flatMap((raw) => {
+    const course = normalizeCourseSyllabus(raw);
+    if (!course) return [];
+    const hasContent = course.sessions.length + course.weeks.length + course.deadlines.length + course.exams.length > 0;
+    return hasContent ? [course] : [];
+  });
+}
+
+export type ResolvedSyllabusItem<T extends SyllabusDatedItem> = T & {
+  /** Final date: the printed date, or derived from the week anchor. */
+  resolvedDate: string | null;
+  /** True when resolvedDate was derived from a week number. */
+  dateDerived: boolean;
+};
+
+export type ResolvedSyllabusWeek = SyllabusWeek & {
+  /** Monday (anchor-relative start) of this week. */
+  weekStart: string;
+  /** Friday of this week — the study-task deadline (plan §4). */
+  friday: string;
+};
+
+export type ResolvedSyllabusSession = SyllabusSession & {
+  firstDate: string;
+  lastDate: string;
+};
+
+export type ResolvedSyllabus = {
+  course: SyllabusCourseInfo;
+  semesterStart: string;
+  semesterEnd: string | null;
+  sessions: ResolvedSyllabusSession[];
+  weeks: ResolvedSyllabusWeek[];
+  deadlines: Array<ResolvedSyllabusItem<SyllabusDatedItem>>;
+  exams: Array<ResolvedSyllabusItem<SyllabusDatedItem>>;
+  excluded: ExcludedImportItem[];
+};
+
+/** Monday of the anchor's week (anchor itself when it is a Monday). */
+export function mondayOfWeek(date: string): string {
+  const day = new Date(`${date}T00:00:00Z`).getUTCDay();
+  const shift = (day + 6) % 7; // days since Monday
+  return addDaysToDateString(date, -shift);
+}
+
+function resolveDatedItem<T extends SyllabusDatedItem>(item: T, anchorMonday: string): ResolvedSyllabusItem<T> {
+  if (item.date) return { ...item, resolvedDate: item.date, dateDerived: false };
+  if (item.week !== null) {
+    // A week-only deadline lands on that week's Friday: the last
+    // working day of the week it belongs to, never after it. The Friday
+    // is OUR convention, not a printed fact — a deadline "in week 3"
+    // may be due any day that week — so derived dates are ALWAYS
+    // flagged for review regardless of the model's confidence in the
+    // week number itself (Stage 5 eval: the live model reported high
+    // date confidence for week-only items, which would have let the
+    // convention slip past the confirm screen unflagged).
+    const friday = addDaysToDateString(anchorMonday, 7 * (item.week - 1) + 4);
+    return { ...item, resolvedDate: friday, dateDerived: true, needsReview: true };
+  }
+  return { ...item, resolvedDate: null, dateDerived: false };
+}
+
+/**
+ * Anchor a normalized syllabus to a confirmed semester start. The
+ * anchor is normalised to its week's Monday so "Week 3" means the same
+ * thing regardless of which weekday the user picked. Printed absolute
+ * dates always win over week-derived ones.
+ */
+export function resolveSyllabusDates(course: CourseSyllabus, semesterStart: string): ResolvedSyllabus {
+  const anchorMonday = mondayOfWeek(semesterStart);
+  const resolve = <T extends SyllabusDatedItem>(item: T) => resolveDatedItem(item, anchorMonday);
+  const sessions = course.sessions.map((session): ResolvedSyllabusSession => {
+    const firstWeek = session.weeks?.length ? Math.min(...session.weeks) : 1;
+    const lastWeek = session.weeks?.length ? Math.max(...session.weeks) : null;
+    const weekStart = addDaysToDateString(anchorMonday, 7 * (firstWeek - 1));
+    const offset = (session.weekday - new Date(`${weekStart}T00:00:00Z`).getUTCDay() + 7) % 7;
+    const firstDate = addDaysToDateString(weekStart, offset);
+    let lastDate = firstDate;
+    if (lastWeek !== null) {
+      const lastWeekStart = addDaysToDateString(anchorMonday, 7 * (lastWeek - 1));
+      const lastOffset = (session.weekday - new Date(`${lastWeekStart}T00:00:00Z`).getUTCDay() + 7) % 7;
+      lastDate = addDaysToDateString(lastWeekStart, lastOffset);
+    } else if (course.semesterEnd && isRealDateString(course.semesterEnd)) {
+      const endDay = new Date(`${course.semesterEnd}T00:00:00Z`).getUTCDay();
+      const back = (endDay - session.weekday + 7) % 7;
+      const candidate = addDaysToDateString(course.semesterEnd, -back);
+      lastDate = candidate >= firstDate ? candidate : firstDate;
+    } else {
+      // No end information at all: a 15-week semester is the stated
+      // default, surfaced on the confirm screen via the session range.
+      const lastWeekStart = addDaysToDateString(anchorMonday, 7 * 14);
+      const lastOffset = (session.weekday - new Date(`${lastWeekStart}T00:00:00Z`).getUTCDay() + 7) % 7;
+      lastDate = addDaysToDateString(lastWeekStart, lastOffset);
+    }
+    return { ...session, firstDate, lastDate };
+  });
+  return {
+    course: course.course,
+    semesterStart: anchorMonday,
+    semesterEnd: course.semesterEnd,
+    sessions,
+    weeks: course.weeks.map((week) => {
+      const weekStart = addDaysToDateString(anchorMonday, 7 * (week.week - 1));
+      return { ...week, weekStart, friday: addDaysToDateString(weekStart, 4) };
+    }),
+    deadlines: course.deadlines.map(resolve),
+    exams: course.exams.map(resolve),
+    excluded: course.excluded,
+  };
+}

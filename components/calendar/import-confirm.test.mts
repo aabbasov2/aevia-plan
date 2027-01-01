@@ -26,10 +26,10 @@ test("no writes before approve: onImport fires only inside commitImport", () => 
   assert.ok(!modal.includes("addEvents"), "the modal never writes to the store directly");
 });
 
-test("approved screenshot imports are tagged as one undoable batch", () => {
+test("approved screenshot + syllabus imports are tagged as one undoable batch", () => {
   assert.match(modal, /createImportBatchId\(\)/);
-  assert.match(modal, /importSource: ROTA_PHOTO_IMPORT_SOURCE, importBatchId: batchId/);
-  assert.match(modal, /sourceKind === "screenshot" \? createImportBatchId\(\) : ""/);
+  assert.match(modal, /importSource: sourceKind === "syllabus" \? SYLLABUS_IMPORT_SOURCE : ROTA_PHOTO_IMPORT_SOURCE, importBatchId: batchId/);
+  assert.match(modal, /sourceKind === "screenshot" \|\| sourceKind === "syllabus" \? createImportBatchId\(\) : ""/);
 });
 
 test("success step offers whole-batch undo; calendar wires it to the standard delete paths", () => {
@@ -44,7 +44,7 @@ test("route returns excluded items on both the success and no-events paths", () 
   assert.match(route, /normalizeImportExcluded/);
   assert.match(route, /NextResponse\.json\(\{ events, excluded \}\)/);
   assert.match(route, /excluded \}, \{ status: 422 \}\)/);
-  assert.match(modal, /Skipped from this screenshot/);
+  assert.match(modal, /Skipped items/);
   assert.match(modal, /setExcluded\(skipped\)/);
 });
 
@@ -70,8 +70,11 @@ test("rows can be dropped and added in the confirm step (screenshot flow)", () =
   assert.match(modal, /Add an event the reader missed/);
 });
 
-test("quota semantics unchanged: vision weight charged once at parse, refunds intact", () => {
-  assert.match(route, /weight: AI_VISION_WEIGHT/);
+test("import metering follows the fair-use bucket model (§8), refunds intact", () => {
+  // Settled 1 Jan 2027: imports reserve through reserveImportCall —
+  // fair-use bucket first (weight 0), AI credits only past the cap.
+  assert.match(route, /reserveImportCall\(\{/);
+  assert.match(route, /units: reservation\.ledgerUnits/);
   const refunds = route.match(/await reservation\.refund\(\)/g)?.length ?? 0;
   assert.ok(refunds >= 4, `import-calendar refunds: ${refunds}`);
 });

@@ -42,8 +42,12 @@ test("estimate-task never double-releases the spend reserve", () => {
 });
 
 test("ai provider timeout budget fits route maxDuration; timer covers body read", () => {
-  // Text routes maxDuration=30 (2 attempts), vision import 60.
-  assert.match(provider, /kind === "vision" \? 25_000 : 12_000/);
+  // Text routes maxDuration=30 (2 attempts), vision import 60, extract
+  // (syllabus) 120 — the ternary must keep every kind's 2 attempts
+  // inside its route budget.
+  assert.match(provider, /kind === "vision" \? 25_000 : kind === "extract" \? 50_000 : 12_000/);
+  const importSyllabus = read("../app/api/ai/import-syllabus/route.ts");
+  assert.match(importSyllabus, /maxDuration = 120/);
   assert.match(provider, /if \(controller\.signal\.aborted\) throw error;/);
   const fetchAt = provider.indexOf("response = await fetch");
   const bodyAt = provider.indexOf("responseBody = await response.json()");

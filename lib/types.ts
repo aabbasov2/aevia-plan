@@ -93,6 +93,12 @@ export type CalendarEvent = {
   recurrence?: CalendarEventRecurrence;
   /** if this event is a scheduled task, carry its id */
   taskId?: string;
+  /** Commit-time hint for imports that create a linked task (syllabus
+   * deadlines, exams, weekly topics): the task's own work estimate and
+   * notes. The calendar block itself is an all-day marker, so its
+   * 1440-minute span must never become the task's duration. Consumed by
+   * the import commit path; not a rendering or sync field. */
+  taskSpec?: { durationMinutes: number; notes?: string };
   kind: "meeting" | "focus" | "personal" | "task" | "lunch";
   /** who chose this event's current calendar position */
   origin?: "user" | "aevia";

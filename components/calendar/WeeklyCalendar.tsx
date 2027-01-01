@@ -395,11 +395,15 @@ export function WeeklyCalendar() {
             if (event.kind !== "task") return event;
             const taskId = createTask({
               title: event.title,
-              durationMinutes: event.durationMinutes,
+              // Import markers (syllabus deadlines/exams/topics) are
+              // all-day blocks: the task's real work estimate and notes
+              // ride in taskSpec, never the marker's 1440 minutes.
+              durationMinutes: event.taskSpec?.durationMinutes ?? event.durationMinutes,
               deadline: event.start,
               recurrence: { kind: "none" },
               project: event.project ?? "personal",
               colorIndex: event.colorIndex,
+              notes: event.taskSpec?.notes,
             }, { autoSchedule: false });
             return { ...event, taskId };
           });

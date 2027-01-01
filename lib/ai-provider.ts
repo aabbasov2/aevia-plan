@@ -56,7 +56,7 @@ function toJsonSchemaType(value: unknown): unknown {
   return converted;
 }
 
-function toOpenAiRequest(payload: ModelRequestPayload, kind: "text" | "vision") {
+function toOpenAiRequest(payload: ModelRequestPayload, kind: "text" | "vision" | "extract") {
   const messages: Array<Record<string, unknown>> = [];
   const system = payload.systemInstruction?.parts?.map((part) => part.text ?? "").join("\n");
   if (system) messages.push({ role: "system", content: system });
@@ -80,7 +80,9 @@ function toOpenAiRequest(payload: ModelRequestPayload, kind: "text" | "vision") 
   // one. Vision extraction legitimately needs more room than text
   // interpretation. Reasoning tokens count toward this cap and bill as
   // output.
-  const outputCap = kind === "vision" ? 8192 : 4096;
+  // "extract" is the long-document profile (syllabus import): a whole
+  // course structure is legitimately several thousand tokens of JSON.
+  const outputCap = kind === "vision" ? 8192 : kind === "extract" ? 16384 : 4096;
   const requestedTokens = generation.maxOutputTokens;
   const maxCompletionTokens = Math.min(
     typeof requestedTokens === "number" && requestedTokens > 0 ? requestedTokens : 2048,
@@ -134,8 +136,9 @@ export async function generateAiContent(
   payload: ModelRequestPayload,
   options: {
     timeoutMs?: number;
-    /** "vision" = screenshot import. Both kinds run on Luna. Default "text". */
-    kind?: "text" | "vision";
+    /** "vision" = screenshot import, "extract" = long-document
+     * extraction (syllabus). All kinds run on Luna. Default "text". */
+    kind?: "text" | "vision" | "extract";
     /** Route tag for cost recording (no prompt content is logged). */
     route?: string;
     /** Return false to retry once (e.g. invalid JSON). */
@@ -161,7 +164,7 @@ export async function generateAiContent(
   // Two sequential attempts must fit the route's maxDuration (text routes
   // 30s, vision import 60s) with room for quota/spend bookkeeping, or the
   // platform kills the request mid-retry and refund never runs.
-  const timeoutMs = options.timeoutMs ?? (kind === "vision" ? 25_000 : 12_000);
+  const timeoutMs = options.timeoutMs ?? (kind === "vision" ? 25_000 : kind === "extract" ? 50_000 : 12_000);
   let lastError: unknown;
   let spendReserveMicroEur = options.spendReserveMicroEur ?? 0;
   // Allowance units are recorded once per user action, on the first

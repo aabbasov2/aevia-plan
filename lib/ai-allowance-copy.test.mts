@@ -63,3 +63,26 @@ test("canonical allowance forms are present where plans are sold", () => {
   assert.match(readFileSync("components/membership/MembershipPage.tsx", "utf8"), /150 AI planning actions a month/);
   assert.match(readFileSync("app/terms/page.tsx", "utf8"), /15 AI planning actions a month/);
 });
+
+test("imports are framed as not metered with the fair-use numbers (§8)", () => {
+  // Settled 1 Jan 2027: syllabus + rota imports draw from a per-semester
+  // fair-use bucket (Free 25 / Student 75 / Plus 100), NOT from AI
+  // credits. The retired framing — an import simply "counts as 3
+  // actions" — must not survive on any public surface; the 3-action
+  // weight may only appear as the overage price past the limit.
+  const pricing = readFileSync("app/pricing/page.tsx", "utf8");
+  const terms = readFileSync("app/terms/page.tsx", "utf8");
+  for (const [name, text] of [["pricing", pricing], ["terms", terms]] as const) {
+    assert.match(text, /imports are not metered/, `${name}: missing "not metered" import framing`);
+    assert.match(text, /25 imports a semester on Free, 75 on Student and 100 on Plus/, `${name}: fair-use import numbers missing or wrong`);
+    assert.doesNotMatch(text, /import counts as 3/, `${name}: retired 3-action import price`);
+  }
+  // The word "unlimited" must never describe imports or AI allowances.
+  for (const file of FILES) {
+    const text = readFileSync(file, "utf8");
+    for (const match of text.matchAll(/unlimited/gi)) {
+      const context = text.slice(Math.max(0, match.index - 80), match.index + 40);
+      assert.ok(/never|not\b|no\b|rather than|n['’]t/i.test(context), `${file}: "unlimited" without negation near "${context.trim()}"`);
+    }
+  }
+});

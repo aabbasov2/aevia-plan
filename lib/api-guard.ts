@@ -5,8 +5,8 @@ import { storedStudentEmailStillQualifies } from "@/lib/student-verification";
 import { createClient } from "@/lib/supabase/server";
 
 type GuardResult =
-  | { response: NextResponse; userId?: undefined; plan?: undefined }
-  | { response?: undefined; userId: string; plan: PlanId };
+  | { response: NextResponse; userId?: undefined; plan?: undefined; accountCreatedAt?: undefined }
+  | { response?: undefined; userId: string; plan: PlanId; accountCreatedAt?: string };
 
 /**
  * Auth + CSRF origin check + per-minute burst bucket.
@@ -42,6 +42,7 @@ export async function requireApiUser(
   }
 
   let userId = "";
+  let accountCreatedAt: string | undefined;
   let plan: PlanId = "free";
   try {
     const supabase = await createClient();
@@ -50,6 +51,7 @@ export async function requireApiUser(
       return { response: NextResponse.json({ error: "Sign in to use Aevia." }, { status: 401 }) };
     }
     userId = data.user.id;
+    accountCreatedAt = data.user.created_at;
     if (options.resolvePlan) {
       plan = await resolveUserPlan(supabase, userId);
     }
@@ -70,7 +72,7 @@ export async function requireApiUser(
       ),
     };
   }
-  return { userId, plan };
+  return { userId, plan, accountCreatedAt };
 }
 
 /**
