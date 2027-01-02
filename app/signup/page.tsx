@@ -20,6 +20,7 @@ import {
   linkClass,
   mapAuthError,
   PrimaryButton,
+  primaryButtonClass,
   useAuthParams,
   useCooldown,
   useHeadingFocus,
@@ -36,6 +37,7 @@ import { acceptanceRecord } from "@/components/auth/terms-acceptance";
 import { AcceptTermsGate } from "@/components/auth/AcceptTermsGate";
 import { bindIntentToUser, makeIntent, readIntent, saveIntent } from "@/lib/intent";
 import { aiFetch } from "@/lib/ai-busy";
+import { signupsOpen } from "@/lib/launch-gate";
 
 export default function SignUpPage() {
   const router = useRouter();
@@ -61,6 +63,13 @@ export default function SignUpPage() {
   const [captchaToken, setCaptchaToken] = useState("");
   const [captchaReset, setCaptchaReset] = useState(0);
   const [acceptGate, setAcceptGate] = useState(false);
+  // Read synchronously on first render so the terms-acceptance flow
+  // never flashes the closed state below (and the closed state never
+  // flashes a signup form). The effect further down keeps acceptGate in
+  // sync for the same parameter.
+  const [termsFlow] = useState(
+    () => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("acceptTerms") === "1",
+  );
   const cooldown = useCooldown(45);
   const headingRef = useHeadingFocus(step);
   async function estimateIntent(value: string) {
@@ -224,8 +233,18 @@ export default function SignUpPage() {
     }
   }
 
-  if (acceptGate) {
+  if (acceptGate || termsFlow) {
     return <AcceptTermsGate next={params.next} />;
+  }
+
+  // Private-launch gate (Aziz, 2 Jan 2027): public signup is closed —
+  // /signup renders the closed state, with no form and no Google button,
+  // so nothing on this page can create an account. The legacy
+  // multi-step flow below stays for reopening (flip signupsOpen in
+  // lib/launch-gate.ts); the terms-acceptance flow above remains the
+  // only live path, and it serves existing accounts only.
+  if (!signupsOpen()) {
+    return <SignupClosed />;
   }
 
   if (step === "code") {
@@ -359,6 +378,32 @@ export default function SignUpPage() {
           <Link href={authHref("/signin", email, params.next)} className={linkClass}>Sign in</Link>
         </p>
       </div>
+      </AuthStep>
+    </AuthShell>
+  );
+}
+
+/**
+ * Private-launch closed state for /signup (mockup set gate-stranger-view
+ * 2027-01-02 §4): the auth stage, a plain explanation, the waitlist
+ * button, and the sign-in route for existing accounts. No form, no
+ * Google button — nothing here can create an account.
+ */
+function SignupClosed() {
+  return (
+    <AuthShell hideThemeToggle>
+      <AuthStep stepKey="closed">
+        <AuthHeading
+          title="Signups are closed — for now"
+          subcopy="Aevia is in private launch while we finish the last pieces. Join the waitlist and we’ll email you the moment signups open."
+        />
+        <div className="mt-8">
+          <Link href="/#waitlist" className={primaryButtonClass}>Join the waitlist</Link>
+          <p className="mt-6 text-[14px] text-fg-muted">
+            Already have an account?{" "}
+            <Link href="/signin" className={linkClass}>Sign in</Link>
+          </p>
+        </div>
       </AuthStep>
     </AuthShell>
   );

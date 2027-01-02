@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { updateSession } from "@/lib/supabase/update-session";
+import { PRIVATE_ACCESS_COOKIE, hasPrivateAccess } from "@/lib/private-gate";
 
 export async function middleware(request: NextRequest) {
   // 18+/Terms gate: signed-in users without a recorded acceptance are
@@ -9,9 +10,13 @@ export async function middleware(request: NextRequest) {
   // page itself re-checks the session and acceptance client-side and
   // passes recorded users through; session refresh is skipped only for
   // this one page load.
+  // Private-launch gate (2 Jan 2027): the exemption now additionally
+  // requires the access cookie — without it, updateSession bounces
+  // /signup to the landing page like every other gated route.
   if (
     request.nextUrl.pathname === "/signup" &&
-    request.nextUrl.searchParams.get("acceptTerms") === "1"
+    request.nextUrl.searchParams.get("acceptTerms") === "1" &&
+    hasPrivateAccess(request.cookies.get(PRIVATE_ACCESS_COOKIE)?.value)
   ) {
     return NextResponse.next({ request });
   }

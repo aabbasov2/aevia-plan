@@ -27,7 +27,7 @@ export const PUBLIC_ROUTES = new Set([
 ]);
 
 export function isPublicRoute(pathname: string) {
-  return PUBLIC_ROUTES.has(pathname) || pathname.startsWith("/compare/") || pathname.startsWith("/guides/") || pathname.startsWith("/blog/") || pathname === "/auth/callback" || pathname === "/auth/confirm" || pathname === "/api/ai/estimate-task" || pathname === "/api/billing/webhook" || pathname === "/api/analytics/event"; // webhook Stripe-signed; analytics consent+allowlist verified in route
+  return PUBLIC_ROUTES.has(pathname) || pathname.startsWith("/compare/") || pathname.startsWith("/guides/") || pathname.startsWith("/blog/") || pathname === "/auth/callback" || pathname === "/auth/confirm" || pathname === "/api/ai/estimate-task" || pathname === "/api/billing/webhook" || pathname === "/api/analytics/event" || pathname === "/api/waitlist"; // webhook Stripe-signed; analytics consent+allowlist verified in route; waitlist same-origin + rate-limited + validated in route (private-launch gate, 2 Jan 2027)
 }
 
 export function safeNextPath(value: string | null | undefined, fallback = "/today") {

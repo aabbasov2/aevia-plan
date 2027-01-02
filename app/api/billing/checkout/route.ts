@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { checkoutOpen } from "@/lib/launch-gate";
 import { requireApiUser } from "@/lib/api-guard";
 import { createClient } from "@/lib/supabase/server";
 import {
@@ -18,6 +19,16 @@ import {
 
 // Explicit test/live mode gate (see lib/stripe-billing.ts).
 export async function POST(request: Request) {
+  // Private-launch gate (Aziz, 2 Jan 2027): checkout is CLOSED while the
+  // app is gated — no new Stripe sessions for anyone, checked before
+  // auth so the refusal is identical for every caller. Webhooks and the
+  // rest of billing are untouched.
+  if (!checkoutOpen()) {
+    return NextResponse.json(
+      { error: "Checkout is closed while Aevia is in private launch. Join the waitlist and we’ll email you when signups open." },
+      { status: 410 },
+    );
+  }
   const guard = await requireApiUser(request, "billing-checkout", 10);
   if (guard.response) return guard.response;
   const config = stripeTestConfig();

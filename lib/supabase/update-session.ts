@@ -1,6 +1,12 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { isAppRoute, isPublicRoute, safeNextPath } from "@/lib/public-routes";
+import {
+  PRIVATE_ACCESS_COOKIE,
+  gateDecision,
+  hasPrivateAccess,
+} from "@/lib/private-gate";
+import { BOUNCE_PARAM } from "@/lib/launch-gate";
 import { hasRecordedAcceptance } from "@/components/auth/terms-acceptance";
 import { shouldGateToOnboarding } from "@/lib/onboarding-gate";
 
@@ -19,6 +25,27 @@ export async function updateSession(request: NextRequest) {
     loginUrl.search = "";
     loginUrl.searchParams.set("configuration", "missing");
     return NextResponse.redirect(loginUrl);
+  }
+
+  // Private-launch gate (Aziz, 2 Jan 2027): without the access cookie,
+  // gated routes bounce page requests to the landing page (with the
+  // one-shot notice flag) and refuse API requests with a plain 403; the
+  // access link itself passes through to its route handler. Public
+  // routes keep the normal session flow below.
+  const gate = gateDecision(pathname);
+  const gateAccess = hasPrivateAccess(request.cookies.get(PRIVATE_ACCESS_COOKIE)?.value);
+  if (gate === "access") {
+    return NextResponse.next({ request });
+  }
+  if (!gateAccess && gate === "gated") {
+    if (isApiRoute) {
+      return NextResponse.json({ error: "Aevia is in private launch." }, { status: 403 });
+    }
+    const bounceUrl = request.nextUrl.clone();
+    bounceUrl.pathname = "/";
+    bounceUrl.search = "";
+    bounceUrl.searchParams.set(BOUNCE_PARAM, "1");
+    return NextResponse.redirect(bounceUrl);
   }
 
   let response = NextResponse.next({ request });
@@ -51,6 +78,10 @@ export async function updateSession(request: NextRequest) {
     request.nextUrl.searchParams.get("acceptTerms") === "1";
 
   if (claims && (pathname === "/" || pathname === "/signin" || pathname === "/signup" || pathname === "/forgot-password")) {
+    // Private-launch gate: a signed-in user WITHOUT the access cookie
+    // just sees the public page — bouncing them into the app would loop
+    // against the gate above (the app routes would bounce them back).
+    if (!gateAccess) return response;
     // Onboarding gate on every entry path (QA P1 #7): a signed-in user
     // who never finished onboarding resumes it from /, /signin and
     // /signup alike — not only /signup?next=/today. The terms flow is

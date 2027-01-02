@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { CalendarCheck2 } from "lucide-react";
 import { AeviaWordmark } from "@/components/brand/AeviaWordmark";
+import { WaitlistForm } from "@/components/marketing/WaitlistForm";
+import { BOUNCE_PARAM } from "@/lib/launch-gate";
 
 export const metadata: Metadata = {
   alternates: { canonical: "/", languages: { en: "/", et: "/et", "x-default": "/" } },
@@ -21,16 +23,32 @@ const schedule = [
   ["15:00", "Study session", "60m"],
 ];
 
-export default function HomePage() {
+export default async function HomePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ [BOUNCE_PARAM]?: string }>;
+}) {
+  // Variant B (Aziz's pick, 2 Jan 2027): the private-launch notice line
+  // renders ONLY on a bounced visit — the gate redirects gated routes to
+  // /?bounced=1. A direct visit never carries the flag and never sees it.
+  const bounced = (await searchParams)[BOUNCE_PARAM] === "1";
   return (
     <main id="main-content" tabIndex={-1} className="force-dark min-h-screen overflow-hidden bg-[var(--bg)] text-[var(--fg)]">
       <header className="relative mx-auto flex max-w-6xl items-center justify-between px-5 py-6 sm:px-8">
         <AeviaWordmark size="md" />
         <nav aria-label="Primary" className="flex items-center gap-2">
           <Link href="/for-working-students" className="btn btn-ghost hidden sm:inline-flex">Working students</Link><Link href="/pricing" className="btn btn-ghost hidden sm:inline-flex">Pricing</Link><Link href="/capacity-checker" className="btn btn-ghost hidden md:inline-flex">Capacity checker</Link><Link href="/signin" className="btn btn-ghost">Sign in</Link>
-          <Link href="/signup" className="btn btn-gold">Create account</Link>
+          <Link href="#waitlist" className="btn btn-gold">Join the waitlist</Link>
         </nav>
       </header>
+
+      {bounced ? (
+        <div role="status" className="relative border-y border-[var(--border)] bg-[var(--gold-soft)]">
+          <p className="mx-auto max-w-6xl px-5 py-2.5 text-center text-[13px] leading-5 text-gold sm:px-8">
+            You’re early — Aevia is in private launch while we finish the last pieces. The app opens to waitlist members first.
+          </p>
+        </div>
+      ) : null}
 
       <section className="relative mx-auto grid max-w-6xl items-center gap-12 px-5 pb-16 pt-10 sm:px-8 lg:grid-cols-[1.05fr_0.95fr] lg:pb-24 lg:pt-16">
         <div>
@@ -41,7 +59,7 @@ export default function HomePage() {
             Work shifts, classes, deadlines, life. Aevia Plan, an AI planner and calendar for working students in Estonia and Europe, turns everything you need to do into a realistic plan — and keeps it useful when the day changes.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
-            <Link href="/signup" className="btn btn-gold h-12 px-5 text-[14px]">Start planning</Link>
+            <Link href="#waitlist" className="btn btn-gold h-12 px-5 text-[14px]">Join the waitlist</Link>
             <Link href="/trial" className="btn h-12 px-5 text-[14px]">Test how it works</Link>
           </div>
           <p className="mt-4 text-[12px] text-fg-subtle">No card required. Try the planner first, no account needed.</p>
@@ -86,6 +104,18 @@ export default function HomePage() {
               </article>
             ))}
           </div>
+        </div>
+      </section>
+
+      <section id="waitlist" className="relative mx-auto max-w-6xl scroll-mt-8 px-5 pb-20 sm:px-8" aria-label="Join the waitlist">
+        <div className="grid items-center gap-10 border-t border-[var(--border)] pt-10 lg:grid-cols-[0.8fr_1.2fr]">
+          <div>
+            <h2 className="max-w-sm text-[28px] font-medium leading-tight text-fg">Aevia is opening soon.</h2>
+            <p className="mt-5 max-w-sm text-[14px] leading-6 text-fg-muted">
+              We’re finishing the last pieces before launch. Join the waitlist and we’ll email you the moment signups open.
+            </p>
+          </div>
+          <WaitlistForm />
         </div>
       </section>
 
